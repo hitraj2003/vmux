@@ -25,17 +25,35 @@
     img { display: block; box-sizing: border-box; width: 100%; height: auto; border: 1px solid GrayText; border-radius: .5rem; }
     figure { margin: 2rem 0; }
     section { max-width: 70ch; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { padding: .6rem .5rem; border-bottom: 1px solid GrayText; text-align: right; }
+    th:first-child { text-align: left; font-weight: 400; }
+    summary { cursor: pointer; }
     a { color: LinkText; text-underline-offset: .18em; }
     footer { border-top: 1px solid GrayText; margin-top: 2rem; padding-top: 1rem; }
   </style>
 </head>
 <body>
-  <header><strong>Vmux</strong><nav aria-label="Project"><a href="https://github.com/hitraj2003/vmux">GitHub</a><a href="https://github.com/hitraj2003/vmux/issues">Issues</a></nav></header>
+  <header><strong>Vmux</strong><nav aria-label="Project"><a href="#performance">Performance</a><a href="https://github.com/hitraj2003/vmux">GitHub</a><a href="https://github.com/hitraj2003/vmux/issues">Issues</a></nav></header>
   <main>
     <h1>A Rust code editor for Windows</h1>
     <p>Edit files, manage Git, and work with Claude Code and Codex in the same desktop workspace.</p>
     <div class="links"><a href="https://github.com/hitraj2003/vmux/releases">Download the Windows preview</a><a href="https://github.com/hitraj2003/vmux/blob/main/docs/windows-preview.md">Install and set up providers</a></div>
     <figure><img src="assets/editor.png" width="1280" height="820" alt="Vmux editing a Rust file, with workspaces and the file tree"></figure>
+    <section id="performance">
+      <h2>Faster to open, lighter on memory</h2>
+      <p>Vmux opened in about 60% of the time VS Code took, and used about one sixth of the memory with the same file open.</p>
+      <table>
+        <thead><tr><th scope="col">Lower is better</th><th scope="col">Vmux</th><th scope="col">VS Code</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Time to open</th><td><strong>0.63 seconds</strong></td><td>1.06 seconds</td></tr>
+          <tr><th scope="row">Memory with one small file open</th><td><strong>217 MB</strong></td><td>1,258 MB</td></tr>
+          <tr><th scope="row">Installer download</th><td><strong>6 MB</strong></td><td>262 MB</td></tr>
+        </tbody>
+      </table>
+      <p>Vmux is small because it uses the WebView2 browser engine that comes with Windows 11, with a Rust engine behind it. VS Code ships its own copy of Chromium and does far more: extensions, debugging, and language support for many languages. Vmux has no extension system and offers language services only for TypeScript and JavaScript.</p>
+      <details><summary>How this was measured</summary><p>Measured on 16 December 2026 on one laptop (Ryzen 7 6800H, 16 GB RAM, Windows 11) with Vmux 0.1.0 and VS Code 1.149.0. Both used separate test profiles, and VS Code ran with user extensions off. Opening time is the median of 10 launches after a first warm-up launch, until the Vmux home screen or the VS Code window was ready. Memory is the median of 3 runs, 20 seconds after opening the file, adding up the private working set of every process the app started. The VS Code total includes its built-in Copilot process. No agent was running in Vmux; Claude Code, Codex and Brave use extra memory when you use them. The VS Code download size is for version 1.151.0. Your results will vary.</p></details>
+    </section>
     <section>
       <h2>Editor, terminal, and agent controls</h2>
       <p>Open multiple folders, split editor panes, stage Git changes, and run terminals alongside chat. Agent pages appear inside Vmux in an isolated Brave profile. Vmux keeps its Claude Code and Codex history in separate profiles.</p>
