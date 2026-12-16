@@ -1,0 +1,530 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./palette.css";
+
+/* Library components use dark: variants; follow the Vmux appearance setting, not the OS. */
+@custom-variant dark (&:where([data-mode=dark], [data-mode=dark] *));
+
+/* Map Fig tokens into Tailwind utilities. Spacing uses the Tailwind 4px base, which matches the token scale. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-heading: var(--heading);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-bg: var(--destructive-bg);
+  --color-active: var(--status-active);
+  --color-active-bg: var(--status-active-bg);
+  --color-review: var(--status-review);
+  --color-review-bg: var(--status-review-bg);
+  --color-inactive: var(--status-inactive);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+  --text-tiny: var(--text-body-tiny);
+  --text-tiny--line-height: var(--leading-body-tiny);
+  --text-small: var(--text-body-small);
+  --text-small--line-height: var(--leading-body-small);
+  --text-body: var(--text-body-base);
+  --text-body--line-height: var(--leading-body-base);
+  --text-title: var(--text-title-large);
+  --text-title--line-height: var(--leading-title-large);
+  --text-heading: var(--text-heading-large);
+  --text-heading--line-height: var(--leading-heading-large);
+  --ease-out-soft: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* Approved motion timings (2026-12-02). */
+:root {
+  --dur-hover-in: 100ms;
+  --dur-press: 150ms;
+  --dur-small: 200ms;
+  --dur-panel: 300ms;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
+}
+:root[data-mode="dark"] { color-scheme: dark; }
+/* Text selection and form accents in theme colors, not the browser blue. */
+::selection { background: color-mix(in srgb, var(--primary) 30%, transparent); }
+:root { accent-color: var(--primary); caret-color: var(--primary); }
+
+/* Surfaces per theme. Components use only --surface-*, so one layout serves all three themes. */
+[data-theme="minimal"] {
+  --app-bg: var(--background);
+  --surface: var(--card);
+  --surface-raised: var(--card);
+  --surface-line: var(--border);
+  --surface-shadow: none;
+}
+/* Liquid glass: native Mica does the blur, CSS only sets translucency.
+   The tinted app background keeps text readable when Windows transparency effects are off.
+   No backdrop-filter on panels that scroll or stream. */
+[data-theme="glass"] {
+  --app-bg: color-mix(in srgb, var(--background) var(--glass-window-alpha, 72%), transparent);
+  --surface: color-mix(in srgb, var(--card) var(--glass-pane-alpha, 74%), transparent);
+  --surface-raised: color-mix(in srgb, var(--card) min(100%, calc(var(--glass-pane-alpha, 74%) + 10%)), transparent);
+  --surface-line: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --surface-shadow: 0 1px 0 color-mix(in srgb, var(--card) 70%, transparent) inset,
+    0 8px 24px color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+[data-theme="ai"] {
+  --app-bg: var(--background);
+  --surface: var(--background);
+  --surface-raised: var(--background);
+  --surface-line: var(--border);
+  --surface-shadow: none;
+}
+
+html, body, #root { height: 100%; margin: 0; }
+body {
+  background: var(--app-bg);
+  color: var(--foreground);
+  font-size: var(--text-body-base);
+  line-height: var(--leading-body-base);
+}
+
+.surface { background: var(--surface); border: 1px solid var(--surface-line); box-shadow: var(--surface-shadow); }
+.surface-raised { background: var(--surface-raised); border: 1px solid var(--surface-line); box-shadow: var(--surface-shadow); }
+.line { border-color: var(--surface-line); }
+
+/* ---------- Theme structure: each theme changes layout, corners, backdrop and type, not only color. ---------- */
+
+.app-shell, .app-col { gap: var(--shell-gap); }
+.app-shell { padding: var(--shell-pad); }
+
+/* Minimalism: editor-like. Panels sit edge to edge, 1px dividers, square corners, no shadows, no fills on controls. */
+[data-theme="minimal"] {
+  --shell-gap: 1px;
+  --shell-pad: 0;
+}
+:root[data-theme="minimal"] .app-shell { background: var(--border); }
+[data-theme="minimal"] .app-shell > .surface,
+[data-theme="minimal"] .app-shell > * > .surface,
+[data-theme="minimal"] .app-shell .app-col > .surface, [data-theme="minimal"] .app-shell > aside { border-radius: 0 !important; border: 0; box-shadow: none; }
+[data-theme="minimal"] .surface-raised { box-shadow: none; }
+[data-theme="minimal"] .run-line::after { background: var(--foreground); }
+
+/* Liquid glass, Zed style: Windows blurs the desktop behind the window (Acrylic or Mica), and panes
+   are flat translucent tints over it. No backdrop-filter in the page: it redraws on every frame. */
+[data-theme="glass"] {
+  --shell-gap: var(--space-12);
+  --shell-pad: var(--space-12);
+}
+:root[data-theme="glass"] body {
+  background: var(--app-bg);
+}
+/* Values from docs/liquid-glass.md (Codex research, 2026-12-02). Apple publishes no constants;
+   these are the cited estimates. Light / dark differ: dark needs more blur, less saturation, softer rim. */
+[data-theme="glass"] {
+  --glass-wash-alpha: 32%;
+  --glass-popover-alpha: 60%;
+  --glass-rim-alpha: 65%;
+  --glass-shadow-alpha: 14%;
+  --glass-highlight: color-mix(in srgb, var(--card) 85%, var(--foreground));
+  --glass-ink: color-mix(in srgb, var(--foreground) 96%, var(--background));
+  --surface-line: color-mix(in srgb, var(--border) 70%, transparent);
+  --surface-shadow: inset 0 1px 0 color-mix(in srgb, var(--glass-highlight) var(--glass-rim-alpha), transparent),
+    0 4px 16px color-mix(in srgb, var(--glass-ink) var(--glass-shadow-alpha), transparent);
+}
+[data-theme="glass"][data-mode="dark"] {
+  --glass-wash-alpha: 44%;
+  --glass-popover-alpha: 68%;
+  --glass-rim-alpha: 30%;
+  --glass-shadow-alpha: 32%;
+  --glass-highlight: color-mix(in srgb, var(--foreground) 90%, var(--card));
+  --glass-ink: color-mix(in srgb, var(--background) 96%, var(--foreground));
+}
+/* Concentric corners: panes use radius-xl; anything inset by space-4 inside uses radius-lg. */
+[data-theme="glass"] .app-shell .surface { border-radius: var(--radius-xl) !important; }
+/* Static chrome (task rail, side rail, side panel): a light tint over the window's own blur. */
+[data-theme="glass"] .app-shell > nav.surface,
+[data-theme="glass"] .app-shell > aside.surface {
+  background: color-mix(in srgb, var(--card) var(--glass-wash-alpha), transparent);
+}
+/* The chat, editor and terminal stream text: token translucency only, no backdrop filter. */
+[data-theme="glass"] .app-col .surface { background: color-mix(in srgb, var(--card) min(100%, calc(var(--glass-pane-alpha, 74%) + 4%)), transparent); }
+/* Small floating chrome: composer, menus, dialogs, toasts. Solid, as in Zed: without page blur,
+   text behind a see-through menu would clash with the menu's own text. */
+[data-theme="glass"] .surface-raised {
+  background: var(--card);
+  border-radius: var(--radius-xl);
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-theme="glass"] button.interactive:hover { background-color: color-mix(in srgb, var(--glass-highlight) 18%, transparent); }
+}
+/* Reduced transparency or high contrast: opaque cards, no blur. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  [data-theme="glass"] .surface, [data-theme="glass"] .surface-raised { background: var(--card) !important; }
+}
+
+/* Terminal (theme value "ai"): the whole app reads like a TUI. One monospace font, flat panes drawn
+   as box outlines with no fill difference, square corners, no shadows or blur, prompt-style composer,
+   bracketed buttons, inverse-video selection, block cursor caret. */
+[data-theme="ai"] {
+  --shell-gap: 0px;
+  --shell-pad: 0px;
+  --tui-font: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+}
+:root[data-theme="ai"] body { background: var(--background); }
+[data-theme="ai"] body, [data-theme="ai"] button, [data-theme="ai"] input, [data-theme="ai"] textarea,
+[data-theme="ai"] kbd, [data-theme="ai"] h1, [data-theme="ai"] h2, [data-theme="ai"] h3 {
+  font-family: var(--tui-font); letter-spacing: 0;
+}
+[data-theme="ai"] h1, [data-theme="ai"] h2 { font-weight: 600; }
+[data-theme="ai"] h2::before { content: "## "; color: var(--muted-foreground); }
+/* Panes: one-line box outlines that share edges, like tmux. */
+[data-theme="ai"] .app-shell { background: var(--background); }
+[data-theme="ai"] .surface, [data-theme="ai"] .surface-raised, [data-theme="ai"] .pane,
+[data-theme="ai"] .app-shell .surface {
+  border-radius: 0 !important; box-shadow: none !important; backdrop-filter: none !important;
+  background: var(--background) !important; border: 1px solid var(--border);
+}
+[data-theme="ai"] .pane-divider { background: transparent; }
+[data-theme="ai"] .pane-split .pane.is-focused { border-color: var(--primary); box-shadow: none !important; }
+[data-theme="ai"] .pane.needs-attention { border-color: var(--color-review); box-shadow: none !important; }
+[data-theme="ai"] * { border-radius: 0 !important; }
+[data-theme="ai"] .rounded-full { border-radius: 0 !important; }
+/* Selected rows and tabs: inverse video instead of a tinted fill. */
+[data-theme="ai"] .bg-accent, [data-theme="ai"] [aria-selected="true"], [data-theme="ai"] [aria-pressed="true"] {
+  background: var(--foreground) !important; color: var(--background) !important;
+}
+[data-theme="ai"] .bg-accent *, [data-theme="ai"] [aria-selected="true"] *, [data-theme="ai"] [aria-pressed="true"] * { color: inherit !important; }
+@media (hover: hover) and (pointer: fine) {
+  [data-theme="ai"] .hover\:bg-accent:hover, [data-theme="ai"] button.interactive:hover {
+    background: color-mix(in srgb, var(--foreground) 14%, transparent) !important;
+  }
+}
+/* Buttons with text read as [ Label ]. */
+[data-theme="ai"] .btn-text::before { content: "[ "; color: var(--muted-foreground); }
+[data-theme="ai"] .btn-text::after { content: " ]"; color: var(--muted-foreground); }
+/* Composer is a shell prompt: "> " then a block caret. */
+[data-theme="ai"] .surface-raised:has(textarea) { border: 0; border-top: 1px solid var(--border); position: relative; }
+[data-theme="ai"] .prompt-text { position: relative; }
+[data-theme="ai"] .prompt-text::before {
+  content: ">"; position: absolute; left: var(--space-8); top: var(--space-12); color: var(--status-active); font-family: var(--tui-font); font-weight: 600;
+}
+[data-theme="ai"] .surface-raised textarea { padding-left: calc(var(--space-8) * 3); caret-color: var(--status-active); }
+[data-theme="ai"] textarea::placeholder { color: var(--muted-foreground); }
+/* Chat reads like command output: user lines prefixed with a prompt, code in the accent color. */
+[data-theme="ai"] .message .prose-chat code { color: var(--status-active); background: transparent; }
+[data-theme="ai"] .message .prose-chat pre { border: 1px solid var(--border); background: transparent; }
+[data-theme="ai"] .run-line::after { background: var(--status-active); }
+[data-theme="ai"] .terminal-host, [data-theme="ai"] .terminal-host .xterm-viewport { background: var(--background) !important; }
+/* No motion flourishes: state changes are instant, like a redraw. */
+[data-theme="ai"] .interactive:active { transform: none; }
+[data-theme="ai"] .view-enter { animation: none; }
+
+/* Micro-interactions: hover in fast, out slower, press scales down. Transform, opacity and color only. */
+.interactive {
+  transition: background-color var(--dur-press) var(--ease-out-soft), color var(--dur-press) var(--ease-out-soft),
+    transform var(--dur-press) var(--ease-out-soft), opacity var(--dur-press) var(--ease-out-soft);
+}
+/* Hover only on real pointers, so touch and pen taps do not leave sticky hover states. */
+@media (hover: hover) and (pointer: fine) {
+  .interactive:hover { transition-duration: var(--dur-hover-in); }
+}
+.interactive:active { transform: scale(0.97); transition-duration: 100ms; }
+
+/* Collapse: grid rows go 0fr to 1fr. Smooth, interruptible, no JS height measuring. */
+.collapse-rows {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--dur-small) var(--ease-out-soft), opacity var(--dur-small) var(--ease-out-soft);
+}
+.collapse-rows.is-open { grid-template-rows: 1fr; opacity: 1; }
+
+/* Theme and appearance changes crossfade through a view transition instead of snapping. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 260ms; animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); }
+
+/* Main view swap: enter only, short rise. The old view leaves instantly, so nothing overlaps. */
+.view-enter { animation: view-enter 220ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+@keyframes view-enter { from { opacity: 0; transform: translateY(4px); } }
+.interactive:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* Long chats: skip layout and paint for off-screen messages. */
+.message { content-visibility: auto; contain-intrinsic-size: auto 80px; }
+
+/* Thin moving line on the composer while an agent runs (transform only). */
+.run-line { position: absolute; inset: 0 0 auto 0; height: 2px; overflow: hidden; border-radius: inherit; }
+.run-line::after {
+  content: ""; position: absolute; inset: 0; width: 40%;
+  background: linear-gradient(90deg, transparent, var(--primary), transparent);
+  animation: run-line 1.6s var(--ease-out-soft) infinite;
+}
+@keyframes run-line { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+
+.dot-pulse { animation: dot-pulse 1.4s ease-in-out infinite; }
+@keyframes dot-pulse { 50% { opacity: 0.35; } }
+
+.prose-chat { min-width: 0; overflow-wrap: anywhere; }
+.prose-chat h1 { font-size: var(--text-heading-large); line-height: var(--leading-heading-large); }
+.prose-chat h2 { font-size: var(--text-heading-medium); line-height: var(--leading-heading-medium); }
+.prose-chat h3 { font-size: var(--text-title-medium); line-height: var(--leading-title-medium); }
+.prose-chat ul:not(.contains-task-list) { list-style: disc; }
+.prose-chat ol:not(.contains-task-list) { list-style: decimal; }
+.prose-chat p { margin: 0 0 var(--space-8); }
+.prose-chat p:last-child { margin-bottom: 0; }
+.prose-chat pre { background: var(--muted); padding: var(--space-12); border-radius: var(--radius-md); overflow-x: auto; font-size: var(--text-body-small); }
+.prose-chat code { font-family: "Cascadia Code", Consolas, monospace; font-size: 0.92em; }
+.prose-chat ul, .prose-chat ol { padding-left: var(--space-20); margin: 0 0 var(--space-8); }
+.prose-chat table { border-collapse: collapse; margin-bottom: var(--space-8); }
+.prose-chat th, .prose-chat td { border: 1px solid var(--surface-line); padding: var(--space-4) var(--space-8); text-align: left; }
+.prose-chat a { color: var(--primary); }
+
+/* Markdown file reading view. Keep chat's compact prose independent. */
+.md-reading-layout { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.md-reading-scroll { flex: 1; min-width: 0; overflow: auto; padding: var(--space-32); scroll-padding-block: var(--space-24); }
+.markdown-reading-view { max-width: calc(var(--space-64) * 11); margin-inline: auto; color: var(--foreground); font-size: var(--text-body-large); line-height: var(--leading-body-large); overflow-wrap: anywhere; }
+.markdown-reading-view :is(h1,h2,h3,h4,h5,h6) { color: var(--heading); font-weight: 600; margin-block: var(--space-32) var(--space-16); scroll-margin-block: var(--space-24); }
+.markdown-reading-view h1 { font-size: var(--text-display-large); line-height: var(--leading-display-large); }
+.markdown-reading-view h2 { font-size: var(--text-display-logo); line-height: var(--leading-display-logo); }
+.markdown-reading-view h3 { font-size: var(--text-heading-large); line-height: var(--leading-heading-large); }
+.markdown-reading-view h4 { font-size: var(--text-heading-medium); line-height: var(--leading-heading-medium); }
+.markdown-reading-view h5 { font-size: var(--text-title-medium); line-height: var(--leading-title-medium); }
+.markdown-reading-view h6 { font-size: var(--text-body-base); line-height: var(--leading-body-base); color: var(--muted-foreground); }
+.markdown-reading-view .md-note-body > :first-child { margin-block-start: 0; }
+.markdown-reading-view :is(p,ul,ol,blockquote,table,pre,hr,.md-code-block,.md-mermaid,.md-callout,.md-embed) { margin-block: 0 var(--space-16); }
+.markdown-reading-view :is(p,li) { white-space: normal; }
+.markdown-reading-view :is(ul,ol) { padding-inline-start: var(--space-24); }
+.markdown-reading-view ul { list-style: disc; }
+.markdown-reading-view ol { list-style: decimal; }
+.markdown-reading-view ul ul { list-style: circle; }
+.markdown-reading-view ul ul ul { list-style: square; }
+.markdown-reading-view ol ol { list-style: lower-alpha; }
+.markdown-reading-view li { margin-block: var(--space-4); }
+.markdown-reading-view li > :is(ul,ol) { margin-block: var(--space-4) 0; }
+.markdown-reading-view li > p { margin-block: var(--space-8); }
+.markdown-reading-view blockquote { padding-inline-start: var(--space-16); border-inline-start: var(--space-4) solid var(--border); color: var(--muted-foreground); }
+.markdown-reading-view blockquote > :last-child { margin-bottom: 0; }
+.markdown-reading-view hr { border: 0; border-top: calc(var(--space-4) / 4) solid var(--border); margin-block: var(--space-24); }
+.markdown-reading-view a { color: var(--primary); text-decoration: underline; text-underline-offset: calc(var(--space-4) / 2); }
+.markdown-reading-view a:hover { text-decoration-thickness: calc(var(--space-4) / 2); }
+.markdown-reading-view .md-missing { color: var(--muted-foreground); text-decoration-style: dashed; }
+.markdown-reading-view mark { background: var(--status-review-bg); color: var(--foreground); border-radius: var(--radius-sm); box-shadow: inset 0 calc(var(--space-4) / -2) var(--status-review); }
+.markdown-reading-view .md-tag { color: var(--primary); background: var(--info-bg); border-radius: var(--radius-sm); padding-inline: var(--space-4); }
+.markdown-reading-view code { font-family: "Cascadia Code", Consolas, monospace; font-size: var(--text-body-base); line-height: var(--leading-body-base); }
+.markdown-reading-view :not(pre) > code { color: var(--foreground); background: var(--muted); border-radius: var(--radius-sm); padding-inline: var(--space-4); }
+.markdown-reading-view .md-code-block { border: calc(var(--space-4) / 4) solid var(--border); background: var(--muted); border-radius: var(--radius-md); overflow: hidden; }
+.markdown-reading-view .md-code-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); padding: var(--space-4) var(--space-12); color: var(--muted-foreground); font-size: var(--text-body-small); line-height: var(--leading-body-small); border-bottom: calc(var(--space-4) / 4) solid var(--border); }
+.markdown-reading-view .md-code-toolbar button { padding: var(--space-4) var(--space-8); border-radius: var(--radius-sm); cursor: pointer; }
+.markdown-reading-view .md-code-toolbar button:hover { color: var(--foreground); background: var(--accent); }
+.markdown-reading-view pre { overflow: auto; padding: var(--space-16); background: var(--muted); border-radius: var(--radius-md); white-space: pre; overflow-wrap: normal; }
+.markdown-reading-view .md-code-block pre { margin: 0; border-radius: 0; }
+.markdown-reading-view .tok-keyword { color: var(--destructive); }
+.markdown-reading-view :is(.tok-string,.tok-string2) { color: color-mix(in srgb, var(--primary) 45%, var(--foreground)); }
+.markdown-reading-view :is(.tok-number,.tok-bool,.tok-null,.tok-propertyName,.tok-attributeName,.tok-meta) { color: var(--primary); }
+.markdown-reading-view .tok-comment { color: var(--muted-foreground); font-style: italic; }
+.markdown-reading-view :is(.tok-typeName,.tok-className) { color: var(--warning); }
+.markdown-reading-view .tok-tagName { color: var(--status-active); }
+.markdown-reading-view .tok-heading { color: var(--primary); font-weight: 600; }
+.markdown-reading-view .tok-strong { font-weight: 600; }
+.markdown-reading-view .tok-emphasis { font-style: italic; }
+.markdown-reading-view .contains-task-list { list-style: none; padding-inline-start: var(--space-24); }
+.markdown-reading-view .task-list-item { position: relative; }
+.markdown-reading-view input[type="checkbox"] { accent-color: var(--primary); width: var(--space-16); height: var(--space-16); margin-inline: calc(var(--space-24) * -1) var(--space-8); vertical-align: middle; cursor: pointer; }
+.markdown-reading-view input[type="checkbox"]:disabled { cursor: default; }
+.markdown-reading-view .task-list-item:has(> input:checked) { color: var(--muted-foreground); }
+.markdown-reading-view .md-table-scroll { overflow-x: auto; margin-block-end: var(--space-16); }
+.markdown-reading-view table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: var(--text-body-base); line-height: var(--leading-body-base); margin: 0; }
+.markdown-reading-view :is(th,td) { border: calc(var(--space-4) / 4) solid var(--border); padding: var(--space-8) var(--space-12); }
+.markdown-reading-view th { background: var(--table-header); font-weight: 600; }
+.markdown-reading-view [data-footnotes] { border-top: calc(var(--space-4) / 4) solid var(--border); margin-block-start: var(--space-32); padding-block-start: var(--space-16); font-size: var(--text-body-base); line-height: var(--leading-body-base); }
+.markdown-reading-view [data-footnotes] .sr-only { position: static; width: auto; height: auto; padding: 0; margin: 0 0 var(--space-12); clip: auto; white-space: normal; }
+.markdown-reading-view .md-callout { --md-callout-color: var(--primary); --md-callout-bg: var(--info-bg); background: var(--md-callout-bg); border-inline-start: var(--space-4) solid var(--md-callout-color); border-radius: var(--radius-md); padding: var(--space-12) var(--space-16); }
+.markdown-reading-view .md-callout:is([data-callout="tip"],[data-callout="success"],[data-callout="check"],[data-callout="done"]) { --md-callout-color: var(--status-active); --md-callout-bg: var(--status-active-bg); }
+.markdown-reading-view .md-callout:is([data-callout="warning"],[data-callout="caution"],[data-callout="attention"],[data-callout="question"],[data-callout="help"],[data-callout="faq"]) { --md-callout-color: var(--warning); --md-callout-bg: var(--warning-bg); }
+.markdown-reading-view .md-callout:is([data-callout="danger"],[data-callout="error"],[data-callout="failure"],[data-callout="fail"],[data-callout="missing"],[data-callout="bug"]) { --md-callout-color: var(--destructive); --md-callout-bg: var(--destructive-bg); }
+.markdown-reading-view .md-callout:is([data-callout="quote"],[data-callout="cite"]) { --md-callout-color: var(--muted-foreground); --md-callout-bg: var(--muted); }
+.markdown-reading-view :is(.md-callout-title,.md-callout summary) { font-weight: 600; color: var(--md-callout-color); text-transform: none; }
+.markdown-reading-view .md-callout summary { cursor: pointer; }
+.markdown-reading-view :is(.md-callout-title,.md-callout[open] summary) { margin-block-end: var(--space-8); }
+.markdown-reading-view .md-callout-content > :last-child { margin-block-end: 0; }
+.markdown-reading-view .md-properties { margin-block-end: var(--space-32); padding: var(--space-16); border: calc(var(--space-4) / 4) solid var(--border); border-radius: var(--radius-md); font-size: var(--text-body-base); line-height: var(--leading-body-base); }
+.markdown-reading-view .md-properties-title { color: var(--muted-foreground); font-weight: 600; margin-block-end: var(--space-12); }
+.markdown-reading-view .md-properties dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); gap: var(--space-16); padding-block: var(--space-4); }
+.markdown-reading-view .md-properties dt { color: var(--muted-foreground); }
+.markdown-reading-view .md-properties dd { white-space: pre-wrap; }
+.markdown-reading-view img { display: inline-block; max-width: 100%; height: auto; border-radius: var(--radius-sm); }
+.markdown-reading-view .md-embed { padding: var(--space-16); border: calc(var(--space-4) / 4) solid var(--border); border-radius: var(--radius-md); }
+.markdown-reading-view .md-embed-title { color: var(--muted-foreground); font-size: var(--text-body-small); line-height: var(--leading-body-small); margin-block-end: var(--space-16); }
+.markdown-reading-view .md-resource-status { color: var(--muted-foreground); font-size: var(--text-body-small); line-height: var(--leading-body-small); }
+.markdown-reading-view .md-section-missing { display: none; }
+.markdown-reading-view [data-section-missing="true"] + .md-section-missing { display: block; }
+.markdown-reading-view .md-mermaid { overflow: auto; }
+.markdown-reading-view .md-mermaid svg { display: block; max-width: 100%; height: auto; margin-inline: auto; }
+.markdown-reading-view .katex-display { overflow-x: auto; overflow-y: hidden; padding-block: var(--space-8); }
+.md-outline { width: min(35%, calc(var(--space-64) * 3)); flex-shrink: 0; overflow: auto; border-inline-start: calc(var(--space-4) / 4) solid var(--border); padding: var(--space-16) var(--space-8); font-size: var(--text-body-small); line-height: var(--leading-body-small); }
+.md-outline-title { font-weight: 600; padding: var(--space-8); color: var(--heading); }
+.md-outline :is(ol,p) { list-style: none; margin: 0; padding: 0; }
+.md-outline button { display: block; width: 100%; text-align: start; overflow-wrap: anywhere; padding: var(--space-8); border-radius: var(--radius-sm); cursor: pointer; }
+.md-outline button:hover { background: var(--accent); }
+.md-outline li[data-level="2"] { padding-inline-start: var(--space-8); }
+.md-outline li[data-level="3"] { padding-inline-start: var(--space-16); }
+.md-outline li[data-level="4"] { padding-inline-start: var(--space-24); }
+.md-outline li[data-level="5"] { padding-inline-start: var(--space-32); }
+.md-outline li[data-level="6"] { padding-inline-start: var(--space-40); }
+.md-reading-layout :is(button,a,input,summary,[tabindex]):focus-visible { outline: calc(var(--space-4) / 2) solid var(--ring); outline-offset: calc(var(--space-4) / 2); }
+.markdown-reading-view .md-sr-only { position: absolute; width: 0; height: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-duration: 0ms !important; }
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--foreground) 16%, transparent);
+  border-radius: var(--radius-xl); border: 3px solid transparent; background-clip: padding-box;
+}
+
+/* ---------- Split panes (cmux-style). The divider is the gap between panes and carries a wider hit area. ---------- */
+.pane-split { gap: 0; }
+.pane-divider { position: relative; z-index: 1; background: transparent; transition: background-color var(--dur-hover-out, 150ms) ease-out; }
+.pane-divider[aria-orientation="vertical"] { width: max(var(--shell-gap), 1px); cursor: col-resize; }
+.pane-divider[aria-orientation="horizontal"] { height: max(var(--shell-gap), 1px); cursor: row-resize; }
+.pane-divider::after { content: ""; position: absolute; inset: -3px; }
+@media (hover: hover) and (pointer: fine) {
+  .pane-divider:hover { background: color-mix(in srgb, var(--primary) 40%, transparent); transition-duration: var(--dur-hover-in, 100ms); }
+}
+body.resizing { user-select: none; }
+body.resizing .pane-divider:active { background: var(--primary); }
+/* Focus ring only when the workspace has more than one pane. */
+.pane-split .pane.is-focused { box-shadow: var(--surface-shadow), 0 0 0 1px color-mix(in srgb, var(--primary) 55%, transparent); }
+.pane.needs-attention { box-shadow: var(--surface-shadow), 0 0 0 2px var(--color-review); }
+.workspace-attention { box-shadow: inset 2px 0 0 var(--color-review); }
+[data-theme="minimal"] .pane { border-radius: 0 !important; border: 0; }
+[data-theme="minimal"] .pane-divider { background: var(--border); } [data-theme="minimal"] .app-col:has(> .pane-divider) { gap: 0; }
+[data-theme="minimal"] .pane.needs-attention { box-shadow: inset 0 2px 0 var(--color-review); }
+
+/* Terminal fills its tab with the terminal background, like Windows Terminal. */
+.terminal-host { background: var(--card); }
+.terminal-host .xterm-viewport { background-color: var(--card) !important; }
+
+/* Tab drag and drop: a translucent target shows where the tab lands. */
+.drop-zone {
+  position: absolute; z-index: 5; pointer-events: none; border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: -2px;
+  transition: inset var(--dur-hover-in, 100ms) cubic-bezier(0.23, 1, 0.32, 1);
+}
+.drop-zone.center { inset: 0; }
+.drop-zone.left { inset: 0 50% 0 0; }
+.drop-zone.right { inset: 0 0 0 50%; }
+.drop-zone.top { inset: 0 0 50% 0; }
+.drop-zone.bottom { inset: 50% 0 0 0; }
+.tab-drop { position: absolute; top: 4px; bottom: 4px; width: 2px; border-radius: 1px; background: var(--primary); pointer-events: none; }
+.tab-drop.left { left: -3px; }
+.tab-drop.right { right: -3px; }
+
+/* Settings: Reduce motion and Reduce transparency. */
+[data-reduce-motion="true"] *, [data-reduce-motion="true"] *::before, [data-reduce-motion="true"] *::after {
+  animation-duration: 0s !important; transition-duration: 0s !important;
+}
+[data-reduced-transparency="true"] .surface, [data-reduced-transparency="true"] .surface-raised {
+  background: var(--card) !important; backdrop-filter: none !important;
+}
+
+/* Diff view: word highlights, filler rows, visible scrollbar, overview ruler. */
+.diff-word-del { background: color-mix(in srgb, var(--destructive) 35%, transparent); border-radius: 2px; }
+.diff-word-add { background: color-mix(in srgb, var(--status-active) 35%, transparent); border-radius: 2px; }
+.diff-filler {
+  background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--foreground) 6%, transparent) 6px 7px);
+}
+/* The minimap is the diff's scrollbar, so the native one is hidden. */
+.diff-scroll { scrollbar-width: none; }
+.diff-scroll::-webkit-scrollbar { display: none; }
+
+/* App-drawn title bar: flush with the window edge, inherits the theme background. */
+[data-theme="minimal"] .titlebar { border-bottom: 1px solid var(--border); }
+
+/* Image viewer: checkerboard shows transparent pixels. */
+.image-checker {
+  background-color: var(--card);
+  background-image: conic-gradient(color-mix(in srgb, var(--foreground) 8%, transparent) 25%, transparent 0 50%, color-mix(in srgb, var(--foreground) 8%, transparent) 0 75%, transparent 0);
+  background-size: 16px 16px;
+}
+.image-stage > div { height: 100%; }
+
+/* Segmented toggle (diff layout, Markdown view, settings scope). Buttons are flex boxes of one
+   height, so the selected fill covers the whole segment with an even inset on every side. */
+.segmented { display: inline-flex; align-items: stretch; gap: 2px; padding: 2px; border-radius: var(--radius-md, 6px); background: transparent; }
+.segmented > button { display: inline-flex; align-items: center; justify-content: center; min-height: 24px; min-width: 28px; line-height: 1; border-radius: calc(var(--radius-md, 6px) - 2px); }
+.segmented > button[aria-pressed="true"] { background: var(--accent); color: var(--foreground); }
+.segmented > button svg { display: block; }
+
+/* Tabs like Chrome: equal widths that shrink together; only at the smallest size does the strip scroll, without a scrollbar. */
+.tab-fit { flex: 1 1 0; min-width: 60px; max-width: 176px; }
+.tab-strip { scrollbar-width: none; }
+.tab-strip::-webkit-scrollbar { display: none; }
+
+/* Text in the panes (chats, code, diffs): Ctrl+= and Ctrl+wheel resize this, not the app. */
+.content-zoom { zoom: var(--content-zoom, 1); }
+
+/* Minimap: visible-part box. */
+.minimap { background: color-mix(in srgb, var(--foreground) 2%, transparent); }
+.minimap-view { background: color-mix(in srgb, var(--foreground) 12%, transparent); }
+.minimap:hover .minimap-view { background: color-mix(in srgb, var(--foreground) 18%, transparent); }
+/* Text written by an inline edit, until it is kept. */
+.inline-edit-new { background: var(--status-active-bg); }
+
+/* File editor: token colors update with the app theme without rebuilding the view. */
+.wmux-code-editor { background: var(--card); }
+[data-theme="ai"] .wmux-code-editor { background: var(--background); }
+.wmux-code-editor .cm-editor {
+  height: 100%; background: transparent; color: var(--foreground);
+  font-size: calc(var(--text-body-base) * var(--content-zoom, 1));
+  line-height: calc(var(--leading-body-base) * var(--content-zoom, 1));
+}
+.wmux-code-editor .cm-editor.cm-focused { outline: none; }
+.wmux-code-editor .cm-scroller { overflow: auto; font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace; }
+.wmux-code-editor .cm-content { padding: var(--space-4) 0; caret-color: var(--foreground); }
+.wmux-code-editor .cm-line { padding: 0 var(--space-4); }
+.wmux-code-editor .cm-gutters { background: transparent; color: var(--muted-foreground); border: 0; }
+.wmux-code-editor .cm-gutterElement { padding: 0 var(--space-8); }
+.wmux-code-editor .cm-activeLineGutter { background: transparent; color: var(--foreground); }
+.wmux-code-editor .cm-activeLine { background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.wmux-code-editor .cm-cursor, .wmux-code-editor .cm-dropCursor { border-left-color: var(--foreground); }
+.wmux-code-editor .cm-selectionBackground,
+.wmux-code-editor .cm-editor.cm-focused .cm-selectionBackground,
+.wmux-code-editor .cm-content ::selection { background: color-mix(in srgb, var(--primary) 25%, transparent); }
+.wmux-code-editor .cm-selectionMatch { background: var(--accent); }
+.wmux-code-editor .cm-searchMatch { background: var(--warning-bg); outline: 1px solid var(--warning); }
+.wmux-code-editor .cm-searchMatch-selected { background: var(--accent); outline-color: var(--primary); }
+.wmux-code-editor .cm-matchingBracket { background: var(--accent); outline: 1px solid var(--border); }
+.wmux-code-editor .cm-nonmatchingBracket { background: var(--destructive-bg); }
+.wmux-code-editor .cm-file-link { text-decoration: underline; cursor: pointer; }
+.wmux-code-editor .cm-panels { background: var(--card); color: var(--foreground); border-color: var(--border); }
+.wmux-code-editor .cm-search { padding: var(--space-4) var(--space-8); }
+.wmux-code-editor .cm-search label { margin-inline: var(--space-4); }
+.wmux-code-editor .cm-textfield, .wmux-code-editor .cm-button {
+  background: var(--card); color: var(--foreground); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: var(--space-4) var(--space-8); margin: 0 var(--space-4) var(--space-4) 0;
+  font-family: inherit; font-size: var(--text-body-small); line-height: var(--leading-body-small);
+}
+.wmux-code-editor .cm-button:hover { background: var(--accent); }
+.wmux-code-editor .cm-button:focus-visible, .wmux-code-editor .cm-textfield:focus { outline: 1px solid var(--ring); }
+.wmux-code-editor .cm-tooltip { background: var(--popover); color: var(--foreground); border-color: var(--border); }
+.wmux-code-editor .cm-foldPlaceholder {
+  background: var(--muted); color: var(--muted-foreground); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 0 var(--space-4); margin: 0 var(--space-4);
+}
+
+/* Keep glass on the outer shell; nested groups and the composer stay flat. */
+[data-theme="glass"] .surface .surface,
+[data-theme="glass"] .surface .surface-raised,
+[data-theme="glass"] .surface-raised:has(textarea),
+[data-theme="glass"] .app-shell > nav.surface,
+[data-theme="glass"] .app-shell > aside.surface { box-shadow: none; }
+
+[data-theme="glass"] .surface .surface,
+[data-theme="glass"] .surface .surface-raised { background: var(--card); border-color: var(--border); }

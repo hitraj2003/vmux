@@ -1,0 +1,29 @@
+# Vmux 0.1.0 Windows preview
+
+The Windows x64 installer is named `Vmux_0.1.0_x64-setup.exe`. The app appears as **Vmux** in Windows.
+
+1. Run the installer, then open Vmux from the Start menu.
+2. For Claude Code or Codex, install the corresponding CLI and make sure its command is on PATH. Sign in to its Vmux profile using the instructions below. In PowerShell, run `claude --version` or `codex --version` to check that Windows can find it. Restart Vmux after changing PATH.
+3. Open a folder and choose a model from the provider you signed into. Start with **Ask for approval** to review requests before allowing them.
+4. Install Git for Windows and make `git` available on PATH if you use the Source Control panel.
+
+The preview installer is unsigned. TypeScript and JavaScript editor services are available for workspace files. Use an external editor for projects that need dependency types or project references. Terminal ANSI colors still use the existing palette.
+
+## Provider profiles and agent browsing
+
+Vmux runs its engine, workers, and browser and delegation MCP tools in Rust.
+
+Vmux uses `%USERPROFILE%\.wmux\.codex` and `%USERPROFILE%\.wmux\.claude` for provider settings and history. Sign in to each Vmux profile once in a temporary PowerShell window. Run the line for the provider you use, then close that window.
+
+```powershell
+$env:CODEX_HOME = "$env:USERPROFILE\.wmux\.codex"; codex login
+$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.wmux\.claude"; claude auth login
+```
+
+When you resume a saved Vmux task from an earlier build, Vmux copies the matching provider transcript into its profile if the old transcript is still available. The task's displayed history stays in Vmux. Configure any provider-specific settings you need in the Vmux profile.
+
+Install Brave to use agent browsing. Agent pages display inside Vmux using an isolated Brave profile. Agents navigate with numbered text controls, search, and paged results. Manual tabs remain embedded.
+
+## Preview limits
+
+Agent browsing uses Brave on Windows. Cross-origin frames and sites that require visual challenges can require manual interaction. NVDA speech was not verified. The installer does not include Git, Brave, or either provider CLI.

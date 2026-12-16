@@ -1,0 +1,43 @@
+<!doctype html>
+<html><body><div id="root" style="height:600px"></div>
+<script type="module">
+window.apiCalls = [];
+window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+  window.apiCalls.push({command, args});
+  if (command === 'list_files') return ['z.txt', 'notes/Alpha.md', 'Beta.markdown', 'code.ts'];
+  if (command === 'read_text') return '# Alpha\n## Details\n```md\n# Not a heading\n```';
+  if (command === 'settings_read') return '{}';
+} };
+const React = await import('react');
+const {createRoot} = await import('react-dom/client');
+const {EditorView} = await import('@codemirror/view');
+const {EditorSelection} = await import('@codemirror/state');
+const {isolateHistory} = await import('@codemirror/commands');
+const {foldedRanges} = await import('@codemirror/language');
+const {SettingsProvider, useVmuxSettings} = await import('../../settings/store');
+const {default: CodeEditor} = await import('../code-editor');
+let saveCount = 0;
+const path = new URLSearchParams(location.search).get('path') || 'C:\\workspace\\test.md';
+function App() {
+  const prefs = useVmuxSettings();
+  React.useEffect(() => { prefs.setFolder('C:\\workspace'); }, []);
+  return React.createElement(CodeEditor, {path, text: '', onSave: () => saveCount++});
+}
+createRoot(document.getElementById('root')).render(React.createElement(SettingsProvider, null, React.createElement(App)));
+window.testEditor = {
+  view: () => EditorView.findFromDOM(document.querySelector('.cm-content')),
+  set: (text, from = text.length, to = from) => {
+    const view = window.testEditor.view();
+    view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: text}, selection: EditorSelection.range(from, to), annotations: isolateHistory.of('full')});
+    view.focus();
+  },
+  snapshot: () => {
+    const view = window.testEditor.view();
+    return {text: view.state.doc.toString(), from: view.state.selection.main.from, to: view.state.selection.main.to,
+      folds: foldedRanges(view.state).size, saves: saveCount,
+      completions: [...document.querySelectorAll('.cm-tooltip-autocomplete li')].map(x => x.textContent),
+      minimap: !!document.querySelector('.wmux-code-editor canvas'),
+      search: !!document.querySelector('.cm-search'), inline: !!document.querySelector('[aria-label="Edit with AI"]')};
+  }
+};
+</script></body></html>

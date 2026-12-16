@@ -1,0 +1,58 @@
+/* Vmux palette: #272829 charcoal, #61677A slate, #D8D9DA light gray, #FFF6E0 cream.
+   Only surfaces, text, borders and buttons. Error, warning and success colors, Markdown,
+   code highlighting and terminal colors keep their own values from tokens.css and their themes. */
+:root {
+  --vx-charcoal: #272829; --vx-slate: #61677A; --vx-gray: #D8D9DA; --vx-cream: #FFF6E0;
+  --background: var(--vx-cream);
+  --foreground: var(--vx-charcoal);
+  --card: color-mix(in srgb, var(--vx-cream) 55%, #FFFFFF);
+  --card-foreground: var(--vx-charcoal);
+  --popover: color-mix(in srgb, var(--vx-cream) 40%, #FFFFFF);
+  --popover-foreground: var(--vx-charcoal);
+  --primary: var(--vx-slate);
+  --primary-foreground: var(--vx-cream);
+  --secondary: color-mix(in srgb, var(--vx-gray) 45%, var(--vx-cream));
+  --secondary-foreground: var(--vx-charcoal);
+  --muted: color-mix(in srgb, var(--vx-gray) 45%, var(--vx-cream));
+  --muted-foreground: var(--vx-slate);
+  --accent: color-mix(in srgb, var(--vx-gray) 70%, var(--vx-cream));
+  --accent-foreground: var(--vx-charcoal);
+  --border: var(--vx-gray);
+  --input: var(--vx-gray);
+  --ring: var(--vx-slate);
+  --heading: var(--vx-charcoal);
+  --sidebar: var(--vx-charcoal);
+  --sidebar-foreground: var(--vx-gray);
+  --sidebar-primary: var(--vx-slate);
+  --sidebar-accent: color-mix(in srgb, var(--vx-charcoal) 80%, var(--vx-slate));
+  --sidebar-accent-foreground: var(--vx-cream);
+  --sidebar-border: color-mix(in srgb, var(--vx-charcoal) 85%, var(--vx-slate));
+  --sidebar-ring: var(--vx-slate);
+}
+:root[data-mode="dark"] {
+  --background: color-mix(in srgb, var(--vx-charcoal) 45%, #000000);
+  --foreground: var(--vx-gray);
+  --card: color-mix(in srgb, var(--vx-charcoal) 65%, #000000);
+  --card-foreground: var(--vx-gray);
+  --popover: var(--vx-charcoal);
+  --popover-foreground: var(--vx-gray);
+  --primary: var(--vx-cream);
+  --primary-foreground: var(--vx-charcoal);
+  --secondary: color-mix(in srgb, var(--vx-charcoal) 82%, var(--vx-slate));
+  --secondary-foreground: var(--vx-gray);
+  --muted: color-mix(in srgb, var(--vx-charcoal) 82%, var(--vx-slate));
+  --muted-foreground: color-mix(in srgb, var(--vx-slate) 55%, var(--vx-gray));
+  --accent: color-mix(in srgb, var(--vx-charcoal) 72%, var(--vx-slate));
+  --accent-foreground: var(--vx-cream);
+  --border: color-mix(in srgb, var(--vx-charcoal) 85%, var(--vx-slate));
+  --input: color-mix(in srgb, var(--vx-charcoal) 65%, #000000);
+  --ring: var(--vx-cream);
+  --heading: var(--vx-cream);
+  --sidebar: color-mix(in srgb, var(--vx-charcoal) 30%, #000000);
+  --sidebar-foreground: var(--vx-gray);
+  --sidebar-primary: var(--vx-cream);
+  --sidebar-accent: color-mix(in srgb, var(--vx-charcoal) 80%, var(--vx-slate));
+  --sidebar-accent-foreground: var(--vx-cream);
+  --sidebar-border: var(--vx-charcoal);
+  --sidebar-ring: var(--vx-cream);
+}

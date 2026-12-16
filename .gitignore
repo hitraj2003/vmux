@@ -1,0 +1,9 @@
+src-tauri/target/
+src-tauri/gen/
+web/node_modules/
+web/dist/
+__pycache__/
+src-tauri/target-preview/
+native/target/
+
+engine/target/
