@@ -13,9 +13,10 @@ The preview installer is unsigned. TypeScript and JavaScript editor services are
 
 Vmux runs its engine, workers, and browser and delegation MCP tools in Rust.
 
-Vmux uses `%USERPROFILE%\.wmux\.codex` and `%USERPROFILE%\.wmux\.claude` for provider settings and history. Sign in to each Vmux profile once in a temporary PowerShell window. Run the line for the provider you use, then close that window.
+Vmux uses `%USERPROFILE%\.wmux\.codex` and `%USERPROFILE%\.wmux\.claude` for provider settings and history. Sign in to each Vmux profile once in a temporary PowerShell window. Run the first line to create the profile folders, then the line for the provider you use. Close that window when you finish.
 
 ```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.wmux\.codex", "$env:USERPROFILE\.wmux\.claude" | Out-Null
 $env:CODEX_HOME = "$env:USERPROFILE\.wmux\.codex"; codex login
 $env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.wmux\.claude"; claude auth login
 ```
