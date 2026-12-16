@@ -1,12 +1,14 @@
-﻿# Vmux
+# Vmux
 
 **A Windows code editor built with Rust, with Claude Code and Codex beside your code.**
 
 Edit files, stage Git changes, run terminals, and review agent work in one Windows desktop app. Vmux pairs a Rust engine and Tauri desktop shell with a React editor interface.
 
-[Download the Windows preview](https://github.com/hitraj2003/vmux/releases) · [Installation](docs/windows-preview.md) · [Build from source](#build-from-source) · [Report an issue](https://github.com/hitraj2003/vmux/issues)
+[Download the Windows preview](https://github.com/hitraj2003/vmux/releases) | [Installation](docs/windows-preview.md) | [Build from source](#build-from-source) | [Report an issue](https://github.com/hitraj2003/vmux/issues)
 
-![Vmux running on Windows, with the workspace picker and agent composer](docs/assets/vmux.png)
+![Vmux editing a Rust file, with workspaces on the left and the file tree on the right](docs/assets/editor.png)
+
+![Vmux home screen, with the workspace picker and agent composer](docs/assets/vmux.png)
 
 ## What you can do
 
@@ -41,4 +43,4 @@ The installer is written under `src-tauri/target/release/bundle/nsis/`. Run `car
 | `web/` | React interface and editor |
 | `docs/` | Setup notes and project site |
 
-[Contributing](CONTRIBUTING.md) · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
+[Contributing](CONTRIBUTING.md) | [Privacy](PRIVACY.md) | [Security](SECURITY.md) | [MIT license](LICENSE)
