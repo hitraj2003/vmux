@@ -41,7 +41,7 @@ Measured on 16 December 2026 on one laptop (Ryzen 7 6800H, 16 GB RAM, Windows 11
 
 ## Install
 
-Download `Vmux_0.1.0_x64-setup.exe` from [Releases](https://github.com/hitraj2003/vmux/releases). This is an unsigned Windows x64 preview. Install Git for Source Control, Brave for agent browsing, and the Claude Code or Codex CLI for the agent you use. [Installation and provider sign-in](docs/windows-preview.md)
+Download `Vmux_0.1.1_x64-setup.exe` from [Releases](https://github.com/hitraj2003/vmux/releases). This is an unsigned Windows x64 preview. Install Git for Source Control, Brave for agent browsing, and the Claude Code or Codex CLI for the agent you use. [Installation and provider sign-in](docs/windows-preview.md)
 
 ## Build from source
 

@@ -28,9 +28,13 @@ pub fn binary() -> std::path::PathBuf {
             return p;
         }
     }
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    // Debug builds only: env! would put the builder's folder in a released executable.
+    #[cfg(debug_assertions)]
+    return std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/release")
-        .join(name)
+        .join(name);
+    #[cfg(not(debug_assertions))]
+    exe.with_file_name(name)
 }
 pub fn failure(t: &str) -> Value {
     json!({"content":[{"type":"text","text":t}],"isError":true})

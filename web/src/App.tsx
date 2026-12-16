@@ -28,6 +28,8 @@ import { ModelPicker, PermissionPicker, SandboxToggle } from "./components/picke
 import { NotificationHistory, ToastProvider, useNotifications, useToast } from "./components/toast";
 import { FolderSessions, folderName, Home, type Recent, type Session } from "./components/home";
 import { ProviderIcon } from "./components/provider-icon";
+import { SignIn, SignInNotices } from "./components/sign-in";
+import { onAuthEvent, type AuthEvent } from "./auth";
 import { ChangedFiles, SideRail, useGitFolders, VIEWS, type RevealTarget, type ViewTab } from "./components/side-panel";
 import { FilesView, SearchView } from "./components/work-area";
 import { agentHost, forgetTab, serveAgents, started } from "./browser-agent";
@@ -474,6 +476,7 @@ function Workspace() {
         const ev = loose as unknown as Partial<References> & { text?: string };
         setRefs((r) => r && r.id === loose.id ? { ...r, hits: ev.hits, total: ev.total, error: loose.kind === "error" ? `${ev.text}. Restart Vmux to load the search.` : ev.error } : r);
       }
+      if (loose.kind === "auth" || loose.kind === "login") onAuthEvent(loose as unknown as AuthEvent);
       if (loose.kind === "asked") window.dispatchEvent(new CustomEvent("wmux:asked", { detail: loose }));
       if (loose.kind === "attached") window.dispatchEvent(new CustomEvent("wmux:attached", { detail: loose }));
       if (loose.kind === "agents") setAgentsInfo({ agents: loose.agents, npm: loose.npm });
@@ -1875,6 +1878,7 @@ function Welcome({ home, onBranchChanged, dirs, folder, folders, onSelectFolder,
     <div className={cn("flex min-h-0 flex-col p-6", home ? "border-t line" : "flex-1")}>
       {!home && <div className="mx-auto min-h-0 w-full max-w-3xl flex-1 overflow-auto pb-6">{sessions}</div>}
       <div className="mx-auto w-full max-w-3xl">
+        <SignInNotices />
         {home ? <h2 className="mb-1 text-title font-semibold text-heading">New session</h2> : <h1 className="mb-1 text-heading font-semibold text-heading">New task</h1>}
         <p className="mb-4 text-small text-muted-foreground">
           Runs in the selected folder. Switch models mid-task; Vmux carries the context across providers.
@@ -2054,6 +2058,8 @@ function TaskView({ branch, agents, onReview, onCompact, onEdit, onVersion, onSt
       {task.approval && !following && <Button onClick={() => scroller.current?.querySelector("[data-approval]")?.scrollIntoView({ block: "end" })}>Review request</Button>}
       <div className="px-6 pb-6">
         <div className="mx-auto max-w-3xl">
+          {task.status === "error" && last?.role === "system" && last.text.endsWith(`Sign in to ${task.provider} below, then try again.`)
+            && <SignIn provider={task.provider} failedAt={last.at ?? 0} />}
           <AnimatePresence>
             {(task.status === "paused" || (task.status === "error" && !!task.prompt && !task.parentId && last?.role === "system")) && <ContinueChooser task={task} models={models} onContinue={onContinue} />}
           </AnimatePresence>

@@ -4,6 +4,7 @@ pub mod codex;
 pub mod cli;
 pub mod discovery;
 pub mod events;
+pub mod login;
 pub mod models;
 pub mod provider;
 pub mod review;
@@ -248,6 +249,7 @@ impl State {
             "worker_reply" | "worker_stop" => &["worker"],
             "references" => &["id", "name", "folder"],
             "agent_action" => &["id", "action", "agent"],
+            "login" => &["provider"],
             _ => &[],
         };
         if let Some(key) = required.iter().find(|k| c.get(**k).is_none()) {
@@ -275,6 +277,23 @@ impl State {
                     }
                     Err(error) => self.task_emit(s(&c["id"]), json!({"kind":"done", "error":error})),
                 }
+            }
+            "auth_status" => {
+                let state = self.clone();
+                std::thread::spawn(move || login::status(&state));
+            }
+            "login" => {
+                let provider = s(&c["provider"]).to_string();
+                let id = login::id(&provider);
+                if provider != "Claude Code" && provider != "Codex" {
+                    return self.emit(json!({"id":id, "kind":"login", "provider":provider, "error":"Unknown provider.", "stopped":false}));
+                }
+                if self.running.lock().map(|r| r.contains_key(&id)).unwrap_or(true) {
+                    return;
+                }
+                let turn = self.register(&id);
+                let state = self.clone();
+                std::thread::spawn(move || login::login(state, provider, turn));
             }
             "close" => {
                 let state = self.clone();
@@ -564,6 +583,7 @@ impl State {
 }
 /// Start one engine instance. Dropping the command sender cancels its turns and stops its watcher.
 pub fn start() -> (Sender<Value>, Receiver<Value>) {
+    login::create_profiles();
     let (commands, input) = mpsc::channel();
     let (events, output) = mpsc::channel();
     let state = Arc::new(State {

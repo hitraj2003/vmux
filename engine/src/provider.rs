@@ -291,14 +291,9 @@ pub(crate) fn provider_error(provider: &str, error: &str) -> String {
         || message.contains("401 (unauthorized)")
     {
         let login = if provider == "Claude Code" { "claude auth login" } else { "codex login" };
-        if let Some(root) = wmux_profiles() {
-            let (variable, directory) = if provider == "Claude Code" {
-                ("CLAUDE_CONFIG_DIR", ".claude")
-            } else {
-                ("CODEX_HOME", ".codex")
-            };
-            let path = root.join(directory).to_string_lossy().replace('\'', "''");
-            return format!("{error}\n\nOpen a fresh PowerShell and run `$env:{variable} = '{path}'; {login}`, then retry in Vmux.");
+        if wmux_profiles().is_some() {
+            // The UI shows its sign-in button under messages that end with this sentence.
+            return format!("{error}\n\nSign in to {provider} below, then try again.");
         }
         return format!("{error}\n\nRun `{login}` in a terminal, then retry in Vmux.");
     }

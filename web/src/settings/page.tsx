@@ -8,6 +8,7 @@ import { cn } from "../lib/utils";
 import { Button, Collapse, NumberField } from "../ui";
 import { Dropdown } from "../components/dropdown";
 import { ProviderIcon } from "../components/provider-icon";
+import { SignIn } from "../components/sign-in";
 import { folderName } from "../components/home";
 import { BINDINGS, bindingKeys, keyStroke, setBinding, useKeybindings } from "./keybindings";
 import { DEFAULTS, GLASS_PRESETS, PAGES, SETTINGS, SHORTCUTS, type CustomAgent, type PageId, type SettingDef } from "./schema";
@@ -314,6 +315,7 @@ function AgentsSection({ info, pending, onAction, onRunAgent }: {
           <Button variant="ghost" onClick={() => send({ op: "agents", folder: store.folder })}><RefreshCw className="size-4" />Check again</Button>
         </div>
         {!info && <p className="text-small text-muted-foreground">Looking for agent CLIs on PATH…</p>}
+        {["Claude Code", "Codex"].map((p) => <SignIn key={p} provider={p} />)}
         <div className="flex flex-col gap-3">
           {info?.agents.filter((a) => a.installed).map((a) => (
             <InstalledAgent key={a.name} agent={a} busy={(k) => busy(a.name, k)} act={(p) => act(a.name, p)}

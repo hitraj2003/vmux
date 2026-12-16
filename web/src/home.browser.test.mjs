@@ -60,6 +60,7 @@ const mock = `(() => {
           {id:'codex-'+request.folder, provider:'Codex', title:'Disk Codex '+request.folder, updated:${now / 1000 - 600}},
           {id:'native'+folders.indexOf(request.folder), provider:'Claude Code', title:'Duplicate native session', updated:${now / 1000}},
         ]}), 10);
+        if (request.op === 'auth_status') setTimeout(() => emit({kind:'auth', id:'', providers:[{provider:'Claude Code',installed:true,signed_in:false},{provider:'Codex',installed:true,signed_in:true}]}), 10);
         if (request.op === 'skills') setTimeout(() => emit({kind:'skills', folder:request.folder, skills:[]}), 10);
         if (request.op === 'run' && !state.holdTurns) setTimeout(() => { emit({kind:'session', id:request.id, session:'new-'+request.id}); emit({kind:'output', id:request.id, text:'Mock reply'}); emit({kind:'done',id:request.id,error:''}); }, 30);
         if (request.op === 'cancel') setTimeout(() => emit({kind:'done', id:request.id, error:'', stopped:true}), 30);
@@ -150,6 +151,22 @@ try {
   assert.match(await evaluate(`document.querySelector('${home}').innerText`),/local-branch/);
   assert.doesNotMatch(await evaluate(`document.querySelector('${home}').innerText`),/New folder/);
   console.log("PASS startup Home; five per list; named multi-folder workspaces; no mounted editors; saved tabs retained; last folder and local branch");
+
+  const row = `${home} [data-sign-in="Claude Code"]`;
+  await wait(`!!document.querySelector('${row}')`,"sign-in shown when a login is missing");
+  assert.equal(await evaluate(`!!document.querySelector('${home} [data-sign-in="Codex"]')`),false);
+  await clickText(`${row} button`,"Sign in to Claude");
+  await wait(`document.querySelector('${row}').innerText.includes('Finish signing in')`,"sign-in progress");
+  assert.ok(await evaluate(`__mock.calls.some(c=>c.command==='engine_send'&&c.args.line==='{"op":"login","provider":"Claude Code"}')`));
+  await clickText(`${row} button`,"Cancel");
+  assert.ok(await evaluate(`__mock.calls.some(c=>c.command==='engine_send'&&c.args.line==='{"op":"cancel","id":"login:Claude Code"}')`));
+  await evaluate(`__mock.emit({kind:'login',id:'login:Claude Code',provider:'Claude Code',error:'Sign-in failed here.',stopped:false})`);
+  await wait(`document.querySelector('${row} [role="alert"]')?.textContent==='Sign-in failed here.'`,"sign-in error");
+  if (process.env.SIGN_IN_SHOT) (await import("node:fs")).writeFileSync(process.env.SIGN_IN_SHOT, Buffer.from((await cdp("Page.captureScreenshot",{format:"png"})).data,"base64"));
+  await clickText(`${row} button`,"Sign in to Claude");
+  await evaluate(`__mock.emit({kind:'login',id:'login:Claude Code',provider:'Claude Code',error:'',stopped:false})`);
+  await wait(`!document.querySelector('${row}')`,"sign-in row leaves after success");
+  console.log("PASS sign-in row: progress, cancel, error, success");
 
   for(const [title,label] of [["workspaces","Workspace 3"],["chats","Vmux chat 3"],["folders","Project3"]]) {
     await click(`${section(title)} button[aria-label="Pin ${label}"]`);
