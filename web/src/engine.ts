@@ -29,9 +29,30 @@ export type EngineEvent =
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
 
+// One listener for the app's lifetime. Commands wait until it is registered, so no reply arrives
+// before anyone listens. Events that arrive with no subscriber wait in the queue.
+let queue: EngineEvent[] = [];
+let frame = 0;
+let onBatch: ((events: EngineEvent[]) => void) | null = null;
+const flush = () => {
+  frame = 0;
+  if (!onBatch) return;
+  const batch = queue;
+  queue = [];
+  onBatch(batch);
+};
+const listening = inTauri ? listen<string>("engine", ({ payload }) => {
+  try {
+    queue.push(JSON.parse(payload));
+  } catch {
+    return;
+  }
+  if (!frame) frame = requestAnimationFrame(flush);
+}) : Promise.resolve();
+
 export function send(command: Record<string, unknown>) {
   if (!inTauri) return Promise.resolve();
-  return invoke("engine_send", { line: JSON.stringify(command) });
+  return listening.then(() => invoke("engine_send", { line: JSON.stringify(command) }));
 }
 
 /** One answer from a model that cannot use tools. Rejects with a message for the user. */
@@ -54,27 +75,12 @@ export function ask(prompt: string, model: string, folder: string, signal?: Abor
 }
 
 /** Delivers engine events in batches, once per animation frame, so streaming text causes one render per frame. */
-export function subscribe(onBatch: (events: EngineEvent[]) => void) {
+export function subscribe(handler: (events: EngineEvent[]) => void) {
   if (!inTauri) return () => {};
-  let queue: EngineEvent[] = [];
-  let frame = 0;
-  const flush = () => {
-    frame = 0;
-    const batch = queue;
-    queue = [];
-    onBatch(batch);
-  };
-  const stop = listen<string>("engine", ({ payload }) => {
-    try {
-      queue.push(JSON.parse(payload));
-    } catch {
-      return;
-    }
-    if (!frame) frame = requestAnimationFrame(flush);
-  });
+  onBatch = handler;
+  if (queue.length && !frame) frame = requestAnimationFrame(flush);
   return () => {
-    stop.then((unlisten) => unlisten());
-    if (frame) cancelAnimationFrame(frame);
+    if (onBatch === handler) onBatch = null;
   };
 }
 

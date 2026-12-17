@@ -2227,8 +2227,10 @@ function ContinueChooser({ task, models, onContinue }: { task: Task; models: { n
       <p className="mb-3 text-small text-muted-foreground">{task.status === "paused" ? `${task.provider || task.model} reached its usage limit. Your progress is saved.`
         : `This turn did not finish. Another model gets your request and what ${task.provider || task.model} wrote so far.`}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <ModelPicker value={choice} models={models} onChange={setChoice} side="top" />
-        <Button variant="primary" disabled={!choice} title={choice ? undefined : "Models are still loading"} onClick={() => choice && onContinue(choice)}>{choice ? "Continue" : "Loading models…"}</Button>
+        {choice ? <>
+          <ModelPicker value={choice} models={models} onChange={setChoice} side="top" />
+          <Button variant="primary" onClick={() => onContinue(choice)}>Continue</Button>
+        </> : <span className="text-small text-muted-foreground">Loading models…</span>}
         <Button variant="ghost" disabled={!task.model} onClick={() => onContinue(task.model)}>{task.status === "paused" ? `Wait for ${task.provider || task.model}` : `Try again with ${task.model}`}</Button>
       </div>
     </motion.div>
