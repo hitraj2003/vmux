@@ -4,7 +4,7 @@ The Windows x64 installer is named `Vmux_0.1.1_x64-setup.exe`. The app appears a
 
 1. Run the installer, then open Vmux from the Start menu.
 2. For Claude Code or Codex, install the corresponding CLI and make sure its command is on PATH. In PowerShell, run `claude --version` or `codex --version` to check that Windows can find it. Restart Vmux after changing PATH.
-3. On the Vmux home screen, select **Sign in to Claude** or **Sign in to Codex**, then finish in the browser window that opens. The button appears when that login is missing. It is also under **Settings > Agents**.
+3. On the Vmux home screen, select **Sign in to Claude** or **Sign in to Codex**, then finish in the browser window that opens. If no window appears, select **Open sign-in page** or **Copy link**. The button appears when that login is missing. It is also under **Settings > Agents**.
 4. Open a folder and choose a model from the provider you signed into. Start with **Ask for approval** to review requests before allowing them.
 5. Install Git for Windows and make `git` available on PATH if you use the Source Control panel.
 
@@ -16,7 +16,7 @@ Vmux runs its engine, workers, and browser and delegation MCP tools in Rust.
 
 Vmux uses `%USERPROFILE%\.wmux\.codex` and `%USERPROFILE%\.wmux\.claude` for provider settings and history. The sign-in buttons run the provider's own command, `claude auth login` or `codex login`, against these folders. The provider's CLI stores the login there. Vmux does not read it, and your terminal login stays as it is.
 
-If the browser sign-in does not finish, or Claude shows a code to paste, sign in from a temporary PowerShell window instead. Run the first line, then the line for your provider. Close that window when you finish.
+If Claude shows a code, paste it into the code field in Vmux. If the sign-in still does not finish, sign in from a temporary PowerShell window instead. Run the first line, then the line for your provider. Close that window when you finish.
 
 ```powershell
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.wmux\.codex", "$env:USERPROFILE\.wmux\.claude" | Out-Null

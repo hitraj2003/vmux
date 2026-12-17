@@ -78,6 +78,7 @@ pub async fn browser_open(app: AppHandle, id: String, url: String, bounds: Bound
     let event = format!("browser-{id}");
     let (on_load, on_title, on_new) = (event.clone(), event.clone(), event);
     let opener = app.clone();
+    let tab = id.clone();
     let builder = WebviewBuilder::new(format!("{PREFIX}{id}"), WebviewUrl::External(url))
         .data_directory(profile)
         .on_navigation(allowed)
@@ -97,8 +98,22 @@ pub async fn browser_open(app: AppHandle, id: String, url: String, bounds: Bound
         });
     window
         .add_child(builder, PhysicalPosition::new(bounds.x, bounds.y), PhysicalSize::new(bounds.width, bounds.height))
-        .map(|_| ())
+        .map(|view| {
+            #[cfg(windows)]
+            crate::shortcuts::watch(&view, tab);
+            #[cfg(not(windows))]
+            let _ = (view, tab);
+        })
         .map_err(|e| e.to_string())
+}
+
+/// The shortcuts Vmux keeps for itself while a page in a browser tab has the keyboard.
+#[tauri::command]
+pub fn browser_keys(keys: Vec<String>) {
+    #[cfg(windows)]
+    crate::shortcuts::set(keys);
+    #[cfg(not(windows))]
+    drop(keys);
 }
 
 #[tauri::command]

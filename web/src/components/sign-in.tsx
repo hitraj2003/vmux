@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { cancelSignIn, checkAuth, signIn, useAuth } from "../auth";
+import { cancelSignIn, checkAuth, openSignInPage, sendSignInCode, signIn, signInProblem, useAuth } from "../auth";
 import { Button, IconButton } from "../ui";
 import { ProviderIcon } from "./provider-icon";
 
@@ -20,13 +20,35 @@ export function SignIn({ provider, failedAt, onHide }: { provider: string; faile
       <div className="min-w-0 flex-1 basis-48">
         <p className="text-body font-medium">{done ? `Signed in to ${provider}` : `${provider} needs a sign-in`}</p>
         <p role="status" className="text-small text-muted-foreground">
-          {done ? "Try the message again." : auth?.busy ? "Finish signing in from the browser window that opened." : "Vmux keeps its own login, separate from your terminal."}
+          {done ? "Try the message again." : auth?.busy ? auth.link ? "Finish signing in from your browser. If no page opened, open it here or copy the link." : "Starting the sign-in." : "Vmux keeps its own login, separate from your terminal."}
         </p>
-        {!auth?.busy && auth?.error && <p role="alert" className="text-small text-destructive">{auth.error}</p>}
+        {auth?.error && <p role="alert" className="text-small text-destructive">{auth.error}</p>}
       </div>
       {auth?.busy ? <Button onClick={() => cancelSignIn(provider)}>Cancel</Button>
         : !done && <Button variant="primary" onClick={() => signIn(provider)}>Sign in to {provider === "Codex" ? "Codex" : "Claude"}</Button>}
       {onHide && !auth?.busy && <IconButton label={`Hide ${provider} sign-in`} onClick={onHide}><X className="size-4" /></IconButton>}
+      {auth?.busy && auth.link && <SignInLink provider={provider} link={auth.link} />}
+    </div>
+  );
+}
+
+function SignInLink({ provider, link }: { provider: string; link: string }) {
+  const [copied, setCopied] = useState(false);
+  const [code, setCode] = useState("");
+  const copy = () => navigator.clipboard.writeText(link).then(() => setCopied(true), (e) => signInProblem(provider, `Could not copy the link. ${e}`));
+  return (
+    <div className="flex basis-full flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="primary" onClick={() => openSignInPage(provider)}>Open sign-in page</Button>
+        <Button onClick={copy}>{copied ? "Link copied" : "Copy link"}</Button>
+      </div>
+      {provider !== "Codex" && (
+        <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); sendSignInCode(provider, code); setCode(""); }}>
+          <input value={code} onChange={(e) => setCode(e.target.value)} aria-label="Sign-in code" placeholder="If the page shows a code, paste it here" autoComplete="off" spellCheck={false}
+            className="h-8 min-w-0 flex-1 basis-48 rounded-md border line bg-transparent px-2 text-small outline-none placeholder:text-muted-foreground focus:border-primary" />
+          <Button type="submit" disabled={!code.trim()}>Submit code</Button>
+        </form>
+      )}
     </div>
   );
 }

@@ -26,6 +26,8 @@ function toUrl(text: string) {
 const closing = new Map<string, ReturnType<typeof setTimeout>>();
 /** The browser tab the user touched last; it owns Ctrl+L and Ctrl+H when focus is nowhere in particular. */
 let lastUsed = "";
+/** A key pressed inside a page counts as use of its tab. */
+export const markBrowserUsed = (id: string) => { lastUsed = id; };
 
 function measure(el: HTMLElement): Bounds {
   const r = el.getBoundingClientRect(), dpr = window.devicePixelRatio;

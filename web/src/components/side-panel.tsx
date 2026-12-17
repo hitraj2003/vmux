@@ -43,31 +43,45 @@ export function useGit(folder: string) {
 }
 
 /** One status and refresh target per root; failures retain the last successful snapshot. */
-export function useGitFolders(folders: string[]) {
+/** Folders on screen are read every git.pollSeconds; the rest only keep their badges fresh. */
+const BACKGROUND_POLL = 30_000;
+/** `watched` are the folders on screen, read at once when they change; without it every folder counts. */
+export function useGitFolders(folders: string[], watched = folders) {
   const prefs = useVmuxSettings();
   const seconds = Math.max(2, Number(prefs.values["git.pollSeconds"]) || 5);
   const [statuses, setStatuses] = useState<Record<string, GitStatus | null>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState<Record<string, boolean>>({});
   const pending = useRef(new Set<string>());
+  const known = useRef(new Map<string, string>());
+  const readAt = useRef(new Map<string, number>());
+  // A poll that finds nothing new must not change state: this hook sits at the top of the app, so every change redraws all of it.
   const refresh = useCallback(async (folder: string) => {
     if (!folder || pending.current.has(folder)) return;
     pending.current.add(folder);
-    setLoading((all) => ({ ...all, [folder]: true }));
+    readAt.current.set(folder, Date.now());
+    const first = !known.current.has(folder);
+    if (first) setLoading((all) => ({ ...all, [folder]: true }));
     try {
       const status = await gitStatus(folder);
-      setStatuses((all) => ({ ...all, [folder]: status }));
-      setErrors((all) => ({ ...all, [folder]: "" }));
-    } catch (e) { setErrors((all) => ({ ...all, [folder]: String(e) })); }
-    finally { pending.current.delete(folder); setLoading((all) => ({ ...all, [folder]: false })); }
+      const text = JSON.stringify(status);
+      if (known.current.get(folder) !== text) { known.current.set(folder, text); setStatuses((all) => ({ ...all, [folder]: status })); }
+      setErrors((all) => (all[folder] ? { ...all, [folder]: "" } : all));
+    } catch (e) { const error = String(e); setErrors((all) => (all[folder] === error ? all : { ...all, [folder]: error })); }
+    finally { pending.current.delete(folder); if (first) setLoading((all) => ({ ...all, [folder]: false })); }
   }, []);
   const roots = JSON.stringify([...new Set(folders)]);
+  const shown = JSON.stringify([...new Set(watched)]);
   useEffect(() => {
-    const poll = () => (JSON.parse(roots) as string[]).forEach(refresh);
+    const all = JSON.parse(roots) as string[], front = JSON.parse(shown) as string[];
+    const poll = () => {
+      front.forEach(refresh);
+      all.filter((f) => !front.includes(f) && Date.now() - (readAt.current.get(f) ?? 0) >= BACKGROUND_POLL).forEach(refresh);
+    };
     poll();
     const timer = setInterval(() => { if (document.visibilityState === "visible") poll(); }, seconds * 1000);
     return () => clearInterval(timer);
-  }, [roots, refresh, seconds]);
+  }, [roots, shown, refresh, seconds]);
   return { statuses, errors, loading, refresh };
 }
 

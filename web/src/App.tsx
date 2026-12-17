@@ -1,7 +1,8 @@
 import { resizeStep, tokenSize, useResizeDrag } from "./components/drag";
 import "./index.css";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
-import { FoldVertical, ArrowUp, Bell, Bookmark, CheckCircle2, ChevronDown, ChevronRight, Columns2, FileCode2, FileSearch, Folder, FolderOpen, FolderPlus, GitBranch, House, Maximize2, Moon, Palette, PanelBottom, PanelLeft, PanelRight, Plus, Rows2, Settings, ShieldAlert, SquareTerminal, Sun, Users, X } from "lucide-react";
+import { FoldVertical, ArrowUp, Bell, Bookmark, CheckCircle2, ChevronDown, ChevronRight, Columns2, FileCode2, FileSearch, Folder, FolderOpen, FolderPlus, GitBranch, House, Maximize2, MessagesSquare, Moon, Palette, PanelBottom, PanelLeft, PanelRight, Plus, Rows2, Settings, ShieldAlert, SquareTerminal, Sun, Users, X } from "lucide-react";
+import { flushSync } from "react-dom";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AITextLoading from "./components/kokonutui/ai-text-loading";
 import AIToolApproval from "./components/kokonutui/ai-tool-approval";
@@ -35,24 +36,25 @@ import { FilesView, SearchView } from "./components/work-area";
 import { agentHost, forgetTab, serveAgents, started } from "./browser-agent";
 import { CustomizeLayout, VIEW_DEFAULTS, type LayoutOption, type ViewPrefs } from "./components/customize-layout";
 import { defaultViewer, DiffViewer, FileViewer, GoToFile, NewFolderDialog, ReferencesDialog, type References, type View } from "./components/viewers";
-import { browserClose, gitChangesDiff, openExternal, reveal } from "./api";
+import { browserClose, browserKeys, onShortcut, editorProjects, gitChangesDiff, openExternal, reveal, type EditorProject } from "./api";
 import { openFileWindow } from "./file-window";
 import { desktopNotify } from "./notify";
 import { SettingsProvider, useVmuxSettings } from "./settings/store";
-import { bindingCommand, bindingKeys, useKeybindings } from "./settings/keybindings";
+import { BINDINGS, bindingCommand, bindingKeys, terminalPasses, useKeybindings } from "./settings/keybindings";
 import type { AgentsInfo } from "./settings/page";
 import type { CustomAgent, PageId } from "./settings/schema";
 import { ensureTasksFile } from "./components/tasks";
 import type { PanelRequest, TerminalAlert } from "./components/terminal";
 import { SURFACE_ICON as SURFACE_ICONS, PaneTree, canSplit, type PaneHandlers, type SurfaceInfo } from "./components/panes";
-import { BranchPicker, History as CommitHistory, SourceControl } from "./components/scm";
+import { Popover } from "./components/floating";
+import { BranchPicker, History as CommitHistory, Menu, SourceControl } from "./components/scm";
 import { Titlebar } from "./components/titlebar";
 import { ChatMarkdown, WorkerView, type Worker } from "./components/worker-view";
 import { ConversationTools } from "./components/markdown/conversation-tools";
 import { matchSkills, SkillMenu, SkillsContext, slashQuery, useSkills, type Skill } from "./components/skill-menu";
 import {
   addSurface, closeSurface, reopenSurface, dropSurfaces, fixArea, openArea, placeArea, loadSaved, storeSaved, moveSurface, findPane, findSurface, loadLayouts, neighborPane, newPane, newSurface, newWorkspace, panes,
-  replaceSurface, saveLayouts, setSizes, splitPane, togglePin, updatePane, type Layouts, type Surface, type WorkspaceState,
+  replaceSurface, saveLayouts, setSizes, splitPane, togglePin, updatePane, type Layouts, type Pane, type Surface, type WorkspaceState,
   addFolder, removeFolder, hasFolder, workspaceFolder, fileFolder, surfaceFolder,
 } from "./layout";
 
@@ -119,7 +121,9 @@ export default function App() {
 function Workspace() {
   const toast = useToast();
   const notificationHistory = useNotifications();
-  useKeybindings();
+  const keybindings = useKeybindings();
+  // A page in a browser tab has the keyboard to itself, so Vmux takes its shortcuts before the page does.
+  useEffect(() => { browserKeys([...BINDINGS.flatMap((b) => bindingKeys(b.id)), "Ctrl+L", "Ctrl+H", "Ctrl+F"]).catch(() => {}); }, [keybindings]);
   const pickFolder = useCallback(async (retry?: () => void): Promise<string | null> => {
     try { return await nativePickFolder(); }
     catch (error) { toast({ title: "Could not open folder chooser", body: String(error), tone: "error", action: retry ? { label: "Retry", run: retry } : undefined }); return null; }
@@ -163,6 +167,11 @@ function Workspace() {
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const commitWaiters = useRef(new Map<string, (event: { text: string; error?: string }) => void>());
   useEffect(() => localStorage.setItem("wmux.recent", JSON.stringify(recent)), [recent]);
+  // Folders from other editors join the recent ones. They are read at start and not saved here.
+  const [editorRecent, setEditorRecent] = useState<EditorProject[]>([]);
+  useEffect(() => { editorProjects().then((list) => setEditorRecent(list ?? [])).catch(() => {}); }, []);
+  const projects = useMemo<Recent[]>(() => [...recent, ...editorRecent.filter((p) => !recent.some((r) => samePath(r.path, p.path)))]
+    .sort((a, b) => b.opened - a.opened), [recent, editorRecent]);
 
   // Each workspace has folders and its own split layout. All stay mounted so terminals keep running.
   const [layouts, setLayouts] = useState<Layouts>(() => {
@@ -221,6 +230,18 @@ function Workspace() {
   const updateWs = useCallback((change: (w: WorkspaceState) => WorkspaceState, id?: string) => {
     setL((l) => ({ ...l, workspaces: l.workspaces.map((w) => (w.id === (id ?? l.active) ? fixArea(change(w)) : w)) }));
   }, [setL]);
+  useEffect(() => {
+    const stop = onShortcut(async ({ id, key }) => {
+      (await import("./components/browser-view")).markBrowserUsed(id);
+      // The tab's pane is the one in use, though the click landed in the page.
+      flushSync(() => updateWs((w) => { const at = findSurface(w.root, (s) => s.id === id); return at ? { ...w, focused: at.pane.id } : w; }));
+      (document.activeElement as HTMLElement | null)?.blur();
+      const held = key.split("+"), name = held.pop()!;
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: name === "Space" ? " " : name, code: /^[A-Z]$/.test(name) ? `Key${name}` : /^\d$/.test(name) ? `Digit${name}` : "",
+        ctrlKey: held.includes("Ctrl"), shiftKey: held.includes("Shift"), altKey: held.includes("Alt"), bubbles: true, cancelable: true }));
+    });
+    return () => { stop.then((off) => off()); };
+  }, [updateWs]);
   const updateFolderWs = useCallback((path: string, change: (w: WorkspaceState) => WorkspaceState, owner?: string) => {
     setL((l) => {
       const owns = (w: WorkspaceState) => !!owner && !!findSurface(w.root, (s) => s.id === owner || (s.kind === "task" && s.taskId === owner));
@@ -334,7 +355,14 @@ function Workspace() {
 
   const [panel, setPanel] = useState<"notifications" | null>(null);
   // Bottom terminal panel per workspace, like VS Code and Zed. Once opened it stays mounted so shells keep running.
-  const [dock, setDock] = useState<Record<string, { open: boolean; height: number; width?: number }>>(() => readPref("wmux.dock", {}, isObj));
+  const [dock, setDock] = useState<Record<string, { open: boolean; height?: number; width?: number }>>(() => readPref("wmux.dock", {}, isObj));
+  // Panel sizes are shared by every workspace, so they stay as the user set them when switching, closing and reopening.
+  // Until the first resize: the active workspace's size from before sizes were shared, else the default.
+  const [panelSize, setPanelSize] = useState<{ height?: number; setting?: number; width?: number; agents?: number }>(() => readPref("wmux.panelSize", (() => {
+    const id = layouts.active ?? "", old = readPref<Record<string, { width?: number }>>("wmux.agentSide", {}, isObj)[id];
+    return { height: dock[id]?.height, width: dock[id]?.width, agents: old?.width };
+  })(), isObj));
+  useEffect(() => localStorage.setItem("wmux.panelSize", JSON.stringify(panelSize)), [panelSize]);
   useEffect(() => localStorage.setItem("wmux.dock", JSON.stringify(dock)), [dock]);
   // A panel is mounted (and its shells started) only once it has been open in this run: a closed panel costs nothing.
   const [dockUsed, setDockUsed] = useState<Record<string, true>>({});
@@ -347,9 +375,9 @@ function Workspace() {
   const [panelRequest, setPanelRequest] = useState<Record<string, PanelRequest>>({});
   const [dockMax, setDockMax] = useState<Record<string, boolean>>({});
   /** New or split terminal in the panel, from the keyboard. Opens the panel when hidden. */
-  const askPanel = (wsId: string, kind: "new" | "split") => {
+  const askPanel = (wsId: string, kind: PanelRequest["kind"]) => {
     setPanelRequest((r) => ({ ...r, [wsId]: { kind, n: (r[wsId]?.n ?? 0) + 1 } }));
-    setDock((d) => ({ ...d, [wsId]: { ...d[wsId], height: d[wsId]?.height ?? prefsRef.current.get<number>("terminal.panelHeight"), open: true } }));
+    setDock((d) => ({ ...d, [wsId]: { ...d[wsId], open: true } }));
   };
   const terminalWindow = (root: string) => {
     openFileWindow({ folder: root, path: "", kind: "terminal" }).catch((error) => toast({ title: "Could not open a window", body: String(error), tone: "error" }));
@@ -361,7 +389,7 @@ function Workspace() {
     const w = layoutsRef.current.workspaces.find((x) => x.id === wsId);
     const entries = list.flatMap((s) => (s.kind === "terminal" ? [{ key: s.session ?? s.id, name: s.title, shell: s.shell, folder: w ? surfaceFolder(w, s) : s.folder }] : []));
     setAdopted((a) => ({ ...a, [wsId]: [...(a[wsId] ?? []), ...entries] }));
-    setDock((d) => ({ ...d, [wsId]: { ...d[wsId], height: d[wsId]?.height ?? prefsRef.current.get<number>("terminal.panelHeight"), open: true } }));
+    setDock((d) => ({ ...d, [wsId]: { ...d[wsId], open: true } }));
     updateWs((x) => ({ ...list.reduce((y, s) => closeSurface(y, paneId, s.id), x), closed: x.closed }), wsId);
   };
   const openTerminalTab = (wsId: string, moved?: { key: string; name?: string; shell?: string; folder?: string }, paneId?: string) => {
@@ -374,11 +402,14 @@ function Workspace() {
     if (moved) forgetAdopted(wsId, [moved]);
   };
   const dockPos = (prefs.get<string>("terminal.panelPosition") || "bottom") as "bottom" | "left" | "right";
+  const defaultHeight = prefs.get<number>("terminal.panelHeight");
+  // A drag holds until the height in Settings is changed, which is also a choice by the user.
+  const dockHeight = panelSize.height && (panelSize.setting ?? defaultHeight) === defaultHeight ? panelSize.height : defaultHeight;
   const toggleDock = (id?: string) => {
     const target = id ?? layoutsRef.current.active;
     if (!target) return;
     setDockMax((m) => ({ ...m, [target]: false }));
-    setDock((d) => ({ ...d, [target]: { height: d[target]?.height ?? prefsRef.current.get<number>("terminal.panelHeight"), open: !d[target]?.open } }));
+    setDock((d) => ({ ...d, [target]: { open: !d[target]?.open } }));
   };
   // Alerts printed by programs in a terminal (OSC 9/99/777 or bell), keyed by terminal tab, cleared when you look at it.
   const [termAlerts, setTermAlerts] = useState<Record<string, TerminalAlert & { folder: string; at: number }>>({});
@@ -476,7 +507,7 @@ function Workspace() {
         const ev = loose as unknown as Partial<References> & { text?: string };
         setRefs((r) => r && r.id === loose.id ? { ...r, hits: ev.hits, total: ev.total, error: loose.kind === "error" ? `${ev.text}. Restart Vmux to load the search.` : ev.error } : r);
       }
-      if (loose.kind === "auth" || loose.kind === "login") onAuthEvent(loose as unknown as AuthEvent);
+      if (["auth", "login", "login_link", "login_problem"].includes(String(loose.kind))) onAuthEvent(loose as unknown as AuthEvent);
       if (loose.kind === "asked") window.dispatchEvent(new CustomEvent("wmux:asked", { detail: loose }));
       if (loose.kind === "attached") window.dispatchEvent(new CustomEvent("wmux:attached", { detail: loose }));
       if (loose.kind === "agents") setAgentsInfo({ agents: loose.agents, npm: loose.npm });
@@ -640,9 +671,37 @@ function Workspace() {
   useEffect(() => {
     for (const folder of JSON.parse(sessionFolders) as string[]) send({ op: "sessions", folder });
   }, [sessionFolders]);
+  // Projects opened in a terminal from outside the workspace, so their branch shows too.
+  const [terminalFolders, setTerminalFolders] = useState<string[]>([]);
   const repos = useGitFolders([...(homeFolder ? [homeFolder] : []), ...layouts.workspaces.flatMap((w) => [...w.folders,
-    ...panes(w.root).flatMap((p) => p.surfaces.flatMap((s) => s.kind === "task" && state.tasks[s.taskId] ? [state.tasks[s.taskId].folder] : []))])]);
+    ...panes(w.root).flatMap((p) => p.surfaces.flatMap((s) => s.kind === "task" && state.tasks[s.taskId] ? [state.tasks[s.taskId].folder] : s.kind === "terminal" && s.folder ? [s.folder] : []))]), ...terminalFolders], ws ? [...ws.folders,
+    ...panes(ws.root).flatMap((p) => p.surfaces.flatMap((s) => s.kind === "task" && s.id === p.active && state.tasks[s.taskId] ? [state.tasks[s.taskId].folder] : s.kind === "terminal" && s.id === p.active && s.folder ? [s.folder] : [])), ...terminalFolders]
+    : homeFolder ? [homeFolder] : []);
   const gitFor = (folder: string) => ({ status: repos.statuses[folder] ?? null, error: repos.errors[folder], loading: repos.loading[folder], refresh: () => repos.refresh(folder) });
+  /** Folder button of a terminal: opens its project and branch, so it is clear where an agent started there works. A running program cannot be
+   *  moved to another folder, so choosing a project opens a new terminal there and leaves this one as it is. */
+  const terminalWhere = (w: WorkspaceState, folder: string, open: (folder: string) => void) => {
+    const git = gitFor(folder);
+    const start = (path: string, close: () => void) => {
+      close();
+      if (hasFolder(w, path)) updateWs((x) => ({ ...x, lastFolder: path }), w.id);
+      else setTerminalFolders((list) => (list.some((f) => samePath(f, path)) ? list : [...list, path]));
+      open(path);
+    };
+    const item = (close: () => void) => (path: string) => ({ label: folderName(path), hint: path, run: () => start(path, close) });
+    const others = projects.filter((p) => !hasFolder(w, p.path)).slice(0, 10);
+    return (
+      <Popover label={`Project and branch: ${folderName(folder)}${git.status?.repo ? `, ${git.status.branch || "no branch"}` : ""}`} trigger={<Folder className="size-3.5" />}
+        className="interactive shrink-0 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground">{(close) => (
+      <div role="group" aria-label="Terminal location" className="flex flex-col items-start gap-1 text-small text-muted-foreground">
+        <Menu label={`Open a terminal in another project. This one started in ${folder}`} align="start" className="min-w-0 gap-2 px-2" trigger={<>
+          <Folder className="size-4 shrink-0" /><span className="truncate">{folderName(folder)}</span><ChevronDown className="size-3 shrink-0" /></>}
+          items={[...w.folders.map(item(close)), ...(others.length ? ["-" as const, ...others.map((p) => item(close)(p.path))] : []), "-",
+            { label: "Choose folder…", run: () => { pickFolder().then((path) => path && start(path, close)); } }]} />
+        {git.status?.repo && <BranchPicker folder={folder} branch={git.status.branch} onChanged={git.refresh} compact />}
+      </div>)}</Popover>
+    );
+  };
   const generateCommit = async (folder: string) => {
     const diff = await gitChangesDiff(folder);
     if (!diff.trim()) throw new Error("No text changes to describe.");
@@ -843,8 +902,8 @@ function Workspace() {
     // A closed chat ends its live provider process; a running one finishes its turn first.
     if (task && task.status !== "running" && task.status !== "attention") send({ op: "close", id: task.id });
   };
-  /** Finds a work area view wherever it is now; a file with its tree counts as Files. */
-  const isView = (tab: ViewTab) => (s: Surface) => (tab === "browser" ? s.kind === "browser" : (s.kind === "side" && s.tab === tab) || (tab === "files" && s.kind === "file" && !!s.tree));
+  /** Finds a work area view wherever it is now. */
+  const isView = (tab: ViewTab) => (s: Surface) => (tab === "browser" ? s.kind === "browser" : s.kind === "side" && s.tab === tab);
   const openView = (tab: ViewTab) => {
     setView((v) => (v.zen ? { ...v, zen: false } : v));
     updateWs((w) => {
@@ -1001,8 +1060,8 @@ function Workspace() {
     if (!command || command.id === "palette") return;
     const id = command.id;
     const zoomKey = id.startsWith("zoom-");
-    // Terminal typing stays local; panel controls and text sizing remain available.
-    if ((e.target as HTMLElement | null)?.closest?.(".terminal-host") && !zoomKey && !["terminal", "terminal-new", "terminal-window"].includes(id)) return;
+    // Terminal typing stays local.
+    if ((e.target as HTMLElement | null)?.closest?.(".terminal-host") && !terminalPasses(e, id)) return;
     if (document.querySelector('[aria-modal="true"]:not([data-exiting])') && !zoomKey) return;
     if (command.where === "Workspace" && !ws) return;
     e.preventDefault();
@@ -1041,6 +1100,13 @@ function Workspace() {
     else if (id.startsWith("view-")) openView(id.slice(5) as ViewTab);
     else if (id === "split-right" || id === "split-down") split(id === "split-right" ? "row" : "col");
     else if (id === "new") updateWs((w) => ({ ...w, root: addSurface(w.root, w.focused, newSurface.start()) }));
+    else if (id === "tab-next" || id === "tab-previous") {
+      if ((e.target as HTMLElement | null)?.closest?.("[data-terminal-panel]")) { askPanel(ws.id, id === "tab-next" ? "next" : "previous"); return; }
+      updateWs((w) => ({ ...w, root: updatePane(w.root, w.focused, (p) => {
+        const at = p.surfaces.findIndex((s) => s.id === p.active), count = p.surfaces.length;
+        return { ...p, active: p.surfaces[(at + (id === "tab-next" ? 1 : -1) + count) % count].id };
+      }) }));
+    }
     else if (id === "close") { const pane = findPane(ws.root, ws.focused); if (pane) closeTab(pane.id, pane.active); }
     else if (id === "reopen") reopenTab();
     else if (id === "zoom") updateWs((w) => ({ ...w, zoomed: w.zoomed ? undefined : w.focused }));
@@ -1085,12 +1151,12 @@ function Workspace() {
       openMenu(e as unknown as Parameters<typeof openMenu>[0], items);
     };
     window.addEventListener("contextmenu", onMenu);
-    // Zoom keys are caught before the terminal, which would otherwise swallow Ctrl+- and Ctrl+=.
+    // Caught before the terminal, which would otherwise swallow them.
     const onZoom = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement | null)?.closest?.("[data-shortcut-recorder]")) return;
       const id = bindingCommand(e)?.id;
       const terminal = !!(e.target as HTMLElement | null)?.closest?.(".terminal-host");
-      if (id && (id.startsWith("zoom-") || ["terminal", "terminal-new", "terminal-window"].includes(id) || (!terminal && (id === "terminal-split" || id.startsWith("view-"))))) {
+      if (id && (terminal ? terminalPasses(e, id) : id.startsWith("zoom-") || id.startsWith("terminal") || id.startsWith("view-") || id.startsWith("tab-"))) {
         e.stopImmediatePropagation(); keys.current(e);
       }
     };
@@ -1131,7 +1197,7 @@ function Workspace() {
     }
     if (s.kind === "side") return { title: VIEWS.find((v) => v.id === s.tab)?.label ?? "View", icon: <span className="flex [&>svg]:size-3">{VIEWS.find((v) => v.id === s.tab)?.icon}</span>, badge: s.tab === "changes" ? w.folders.reduce((n, root) => n + (gitFor(root).status?.changes.length ?? 0), 0) : undefined };
     if (s.kind === "browser") return { title: s.title || s.url || "Browser" };
-    return { title: folderName(s.path) + (s.kind === "diff" ? " (changes)" : "") };
+    return { title: folderName(s.path) + (s.kind !== "diff" ? "" : s.revision ? ` (${s.revision.after.slice(0, 8)})` : " (changes)") };
   };
 
   const handlers = (w: WorkspaceState): PaneHandlers => ({
@@ -1139,6 +1205,10 @@ function Workspace() {
     zoomed: w.zoomed,
     hidden: (id) => (w.zoomed && findPane(w.root, w.zoomed) ? id !== w.zoomed : !!w.area && id === w.area.pane && (!w.area.open || view.zen)),
     area: w.area?.pane,
+    tools: (pane) => {
+      const s = pane.surfaces.find((x) => x.id === pane.active);
+      return s?.kind === "terminal" && terminalWhere(w, surfaceFolder(w, s), (folder) => openTerminalTab(w.id, { key: uid("t"), folder }, pane.id));
+    },
     areaMenu: () => VIEWS.map((v) => ({ label: v.label, hint: v.keys, run: () => openView(v.id) })),
     onAreaClose: () => closeArea(w.id),
     onZoom: (paneId) => updateWs((x) => ({ ...x, focused: paneId, zoomed: x.zoomed === paneId ? undefined : paneId }), w.id),
@@ -1159,7 +1229,7 @@ function Workspace() {
       const close = (list: Surface[], force = false) => list.forEach((x) => closeTab(pane.id, x.id, w.id, force));
       const saved = pane.surfaces.filter((x) => !x.pinned && (x.kind === "diff" || (x.kind === "file" && !isDirty(fullPath(x.path, surfaceFolder(w, x))))));
       // A file or diff opens a second copy in the new pane; other tabs hold live state, so they move.
-      const copy = s.kind === "file" ? () => ({ ...newSurface.file(s.path), folder: surfaceFolder(w, s) }) : s.kind === "diff" ? () => ({ ...newSurface.diff(s.path, s.staged), folder: surfaceFolder(w, s) }) : null;
+      const copy = s.kind === "file" ? () => ({ ...newSurface.file(s.path), folder: surfaceFolder(w, s) }) : s.kind === "diff" ? () => ({ ...newSurface.diff(s.path, s.staged), folder: surfaceFolder(w, s), ...(s.revision ? { revision: s.revision } : {}) } as Surface) : null;
       const split = (dir: "row" | "col") => roomToSplit(pane.id, dir) && updateWs((x) => {
         if (!copy) return moveSurface(x, pane.id, s.id, pane.id, dir === "row" ? "right" : "bottom");
         const added = newPane(copy());
@@ -1172,7 +1242,7 @@ function Workspace() {
           return;
         }
         try {
-          await openFileWindow({ folder: surfaceFolder(w, s), path: s.path, kind: s.kind, ...(s.kind === "diff" ? { staged: s.staged } : { viewer: s.viewer }) });
+          await openFileWindow({ folder: surfaceFolder(w, s), path: s.path, kind: s.kind, ...(s.kind === "diff" ? { staged: s.staged, revision: s.revision } : { viewer: s.viewer }) });
           if (move) closeTab(pane.id, s.id, w.id, true);
         } catch (error) { toast({ title: "Could not open a window", body: String(error), tone: "error" }); }
       };
@@ -1219,7 +1289,7 @@ function Workspace() {
       ];
     },
     terminalMenu: (pane) => [
-      { label: "Open Terminal Panel", hint: "Ctrl+`", run: () => setDock((d) => ({ ...d, [w.id]: { height: d[w.id]?.height ?? prefsRef.current.get<number>("terminal.panelHeight"), open: true } })) },
+      { label: "Open Terminal Panel", hint: "Ctrl+`", run: () => setDock((d) => ({ ...d, [w.id]: { open: true } })) },
       { label: "Open Terminal in Editor Area", run: () => openTerminalTab(w.id, undefined, pane.id) },
     ],
     onPin: (paneId, surfaceId) => updateWs((x) => ({ ...x, root: togglePin(x.root, paneId, surfaceId) }), w.id),
@@ -1229,7 +1299,7 @@ function Workspace() {
     }, w.id),
     // The terminal button opens the bottom terminal panel, like VS Code, not a tab.
     onNewTab: (paneId, kind) => kind === "terminal"
-      ? setDock((d) => ({ ...d, [w.id]: { height: d[w.id]?.height ?? prefsRef.current.get<number>("terminal.panelHeight"), open: true } }))
+      ? setDock((d) => ({ ...d, [w.id]: { open: true } }))
       : updateWs((x) => ({ ...x, focused: paneId, root: addSurface(x.root, paneId, newSurface.start()) }), w.id),
     onDropItem: (item, toPane, zone, index) => {
       updateWs((x) => {
@@ -1284,25 +1354,27 @@ function Workspace() {
           onRunAgent={runCustomAgent}
           onOpenFile={(_dir, file) => show((x) => x.kind === "file" && x.path === file, () => newSurface.file(file))} />;
       }
-      if ((s.kind === "side" && s.tab === "files") || (s.kind === "file" && s.tree)) {
-        const open = s.kind === "file" ? s.path : undefined;
+      if (s.kind === "side" && s.tab === "files") {
+        const main = fileTarget(w), shown = main.surfaces.find((y) => y.id === main.active);
         const editors = panes(w.root).flatMap((q) => q.surfaces.flatMap((y) => (y.kind === "file" ? [{
-          id: y.id, path: y.path, folder: surfaceFolder(w, y), preview: !!y.tree && !y.keep && !y.pinned, active: y.id === s.id,
+          id: y.id, path: y.path, folder: surfaceFolder(w, y), preview: !!y.tree && !y.keep && !y.pinned, active: y.id === q.active,
           select: () => updateWs((x) => ({ ...x, focused: q.id, root: updatePane(x.root, q.id, (z) => ({ ...z, active: y.id })) }), w.id),
           close: () => closeTab(q.id, y.id, w.id, true),
         }] : [])));
-        return <FilesView editors={editors} folder={surfaceFolder(w, s)} folders={w.folders} name={wsName(w)} path={open} viewer={s.kind === "file" ? s.viewer : undefined} reveal={w.id === layouts.active ? revealTarget : undefined}
+        return <FilesView editors={editors} folder={surfaceFolder(w, s)} folders={w.folders} name={wsName(w)} reveal={w.id === layouts.active ? revealTarget : undefined}
+          current={shown?.kind === "file" ? fullPath(shown.path, surfaceFolder(w, shown)) : undefined}
           statuses={repos.statuses} onAddFolder={() => addWorkspaceFolder(w.id)} onRemoveFolder={(folder) => removeWorkspaceFolder(w.id, folder)}
-          onClose={() => closeTab(pane.id, s.id, w.id, true)}
           onOpen={(path, keep) => updateWs((x) => {
-            const full = fullPath(path, fileFolder(w, path)).toLowerCase();
-            const here = findPane(x.root, pane.id);
-            const known = here?.surfaces.find((y) => y.kind === "file" && fullPath(y.path, surfaceFolder(w, y)).toLowerCase() === full);
-            if (known) return { ...x, root: updatePane(x.root, pane.id, (q) => ({ ...q, active: known.id, surfaces: keep ? q.surfaces.map((y) => (y.id === known.id ? { ...y, keep: true } as Surface : y)) : q.surfaces })) };
-            const next = { ...newSurface.file(path), folder: fileFolder(w, path), tree: true, keep } as Surface;
-            // Kept (double-clicked), unsaved and pinned files stay; otherwise the file takes this tab's place, with the tree as it was.
-            if (s.pinned || (s.kind === "file" && s.keep) || (open && isDirty(fullPath(open, surfaceFolder(w, s))))) return { ...x, root: addSurface(x.root, pane.id, next) };
-            return { ...x, lastFolder: fileFolder(w, path), root: replaceSurface(x.root, s.id, { ...next, id: s.id }) };
+            const folder = fileFolder(w, path), full = fullPath(path, folder).toLowerCase();
+            const known = findSurface(x.root, (y) => y.kind === "file" && fullPath(y.path, surfaceFolder(x, y)).toLowerCase() === full);
+            const pane = known?.pane ?? fileTarget(x);
+            const next = { ...newSurface.file(path), folder, tree: true, keep } as Surface;
+            // One preview tab per pane: the next file takes its place unless it was kept, pinned or has unsaved text.
+            const preview = pane.surfaces.find((y) => y.kind === "file" && y.tree && !y.keep && !y.pinned && !isDirty(fullPath(y.path, surfaceFolder(x, y))));
+            const root = known ? updatePane(x.root, pane.id, (q) => ({ ...q, active: known.surface.id, surfaces: keep ? q.surfaces.map((y) => (y.id === known.surface.id ? { ...y, keep: true } as Surface : y)) : q.surfaces }))
+              : preview ? updatePane(replaceSurface(x.root, preview.id, { ...next, id: preview.id }), pane.id, (q) => ({ ...q, active: preview.id }))
+              : addSurface(x.root, pane.id, next);
+            return { ...x, lastFolder: folder, focused: pane.id, root, ...(x.zoomed && x.zoomed !== pane.id ? { zoomed: undefined } : {}) };
           }, w.id)} />;
       }
       if (s.kind === "browser") return <BrowserView id={s.id} agent={s.agent} url={s.url} visible={visible}
@@ -1324,17 +1396,18 @@ function Workspace() {
           <div className="min-h-0 flex-1 overflow-auto">
             {w.folders.map((root) => (w.folders.length === 1 || gitFor(root).status?.repo) && <section key={root} aria-label={`Source control in ${folderName(root)}`}>
               {w.folders.length > 1 && <h2 title={root} className="border-b line px-4 py-2 text-small font-medium">{folderName(root)}</h2>}
-              {s.tab === "history" ? <CommitHistory folder={root} refreshKey={gitFor(root).status} />
+              {s.tab === "history" ? <CommitHistory folder={root} refreshKey={gitFor(root).status} onOpenCommitDiff={(path, revision) => show((x) => x.kind === "diff" && x.path === path && x.revision?.after === revision.after && samePath(surfaceFolder(w, x), root),
+                  () => ({ ...newSurface.diff(path, false), folder: root, revision } as Surface))} />
                 : <SourceControl git={gitFor(root)} folder={root} onGenerate={() => generateCommit(root)}
                     onOpenFile={(path) => { const full = fullPath(path, root); show((x) => x.kind === "file" && samePath(fullPath(x.path, surfaceFolder(w, x)), full), () => ({ ...newSurface.file(full), folder: root })); }}
-                    onOpenDiff={(c, staged) => show((x) => x.kind === "diff" && x.path === c.path && samePath(surfaceFolder(w, x), root) && x.staged === staged, () => ({ ...newSurface.diff(c.path, staged), folder: root }))} />}
+                    onOpenDiff={(c, staged) => show((x) => x.kind === "diff" && !x.revision && x.path === c.path && samePath(surfaceFolder(w, x), root) && x.staged === staged, () => ({ ...newSurface.diff(c.path, staged), folder: root }))} />}
             </section>)}
             {w.folders.length > 1 && !w.folders.some((root) => gitFor(root).status?.repo) && <p className="p-4 text-small text-muted-foreground">
               {w.folders.some((root) => !gitFor(root).status) ? "Reading repositories…" : "No git repositories in this workspace."}</p>}
           </div>
         );
       }
-      if (s.kind === "diff") return <DiffViewer folder={surfaceFolder(w, s)} path={s.path} staged={s.staged} onClose={() => closeTab(pane.id, s.id, w.id, true)} />;
+      if (s.kind === "diff") return <DiffViewer folder={surfaceFolder(w, s)} path={s.path} staged={s.staged} revision={s.revision} onClose={() => closeTab(pane.id, s.id, w.id, true)} />;
       const task = state.tasks[s.taskId];
       if (!task) return <p className="p-6 text-small text-muted-foreground">This task was removed.</p>;
       return (
@@ -1348,7 +1421,7 @@ function Workspace() {
               () => ({ ...newSurface.file(full), folder: task.folder }));
           }}
           onOpenDiff={(path) => show(
-            (x) => x.kind === "diff" && x.path === path && samePath(surfaceFolder(w, x), task.folder) && x.staged === false,
+            (x) => x.kind === "diff" && !x.revision && x.path === path && samePath(surfaceFolder(w, x), task.folder) && x.staged === false,
             () => ({ ...newSurface.diff(path, false), folder: task.folder })
           )}
           branch={gitFor(task.folder).status?.branch ?? ""}
@@ -1400,8 +1473,9 @@ function Workspace() {
     { group: "Show", label: "Terminal panel", keys: bindingKeys("terminal").join(" / "), on: !!ws && !!dock[ws.id]?.open, disabled: !ws, run: () => toggleDock() },
     { group: "Show", label: "Agents sidebar", on: !!ws && !!agentSide[ws.id]?.open && agentSide[ws.id].ids.length > 0, disabled: !ws || !agentSide[ws.id]?.ids.length,
       run: () => { if (ws) setAgentSide((all) => ({ ...all, [ws.id]: { ...all[ws.id], open: !all[ws.id].open } })); } },
-    { group: "Workspaces sidebar position", label: "Left", on: !view.railRight, run: () => setView((v) => ({ ...v, railRight: false })) },
-    { group: "Workspaces sidebar position", label: "Right", on: view.railRight, run: () => setView((v) => ({ ...v, railRight: true })) },
+    { group: "Workspaces sidebar position", label: "Top", on: view.railTop, run: () => setView((v) => ({ ...v, railTop: true })) },
+    { group: "Workspaces sidebar position", label: "Left", on: !view.railTop && !view.railRight, run: () => setView((v) => ({ ...v, railTop: false, railRight: false })) },
+    { group: "Workspaces sidebar position", label: "Right", on: !view.railTop && view.railRight, run: () => setView((v) => ({ ...v, railTop: false, railRight: true })) },
     { group: "Work area and icon bar position", label: "Left", on: view.areaLeft, run: () => moveArea(true) },
     { group: "Work area and icon bar position", label: "Right", on: !view.areaLeft, run: () => moveArea(false) },
     ...(["left", "bottom", "right"] as const).map((pos) => ({ group: "Terminal panel position", label: pos[0].toUpperCase() + pos.slice(1), on: dockPos === pos, run: () => prefs.set("terminal.panelPosition", pos, "user") })),
@@ -1446,13 +1520,7 @@ function Workspace() {
   ];
   const approvalTask = approvalFor ? state.tasks[approvalFor] : undefined;
 
-  return (
-    <SkillsContext.Provider value={skills}>
-    <FileMenuContext.Provider value={fileMenu}>
-    <div className="flex h-full flex-col text-foreground">
-    <Titlebar title={ws ? `${wsName(ws)} — Vmux` : "Vmux"} onLayout={() => setLayoutOpen(true)} />
-    <div className="app-shell flex min-h-0 flex-1">
-      {view.rail && !view.zen && <Rail order={view.railRight ? 2 : -2}
+  const rail = <Rail top={view.railTop} order={view.railRight ? 2 : -2}
         models={models} state={state} attention={attention + Object.keys(termAlerts).length + notificationHistory.notices.filter((n) => n.tone === "error").length} termAlerts={termAlerts} workspaces={layouts.workspaces} active={layouts.active}
         onHome={goHome} onOpenFolder={chooseFolder}
         onWorkspace={(id) => setL((l) => ({ ...l, active: id }))} onCloseWorkspace={closeWorkspace}
@@ -1466,7 +1534,14 @@ function Workspace() {
         onSelect={selectTask}
         onNotifications={() => setPanel(panel === "notifications" ? null : "notifications")}
         onSettings={() => openSettings()}
-      />}
+      />;
+  return (
+    <SkillsContext.Provider value={skills}>
+    <FileMenuContext.Provider value={fileMenu}>
+    <div className="flex h-full flex-col text-foreground">
+    <Titlebar title={ws ? `${wsName(ws)} — Vmux` : "Vmux"} onLayout={() => setLayoutOpen(true)}>{view.rail && !view.zen && view.railTop ? rail : undefined}</Titlebar>
+    <div className="app-shell flex min-h-0 flex-1">
+      {view.rail && !view.zen && !view.railTop && rail}
 
       <div className="app-col flex min-w-0 flex-1 flex-col">
         {!ws && homeSettings && (
@@ -1482,7 +1557,7 @@ function Workspace() {
         {!ws && !homeSettings && (
           <main className="surface view-enter flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl">
             <Home
-              recent={recent} workspaces={homeWorkspaces} tasks={Object.values(state.tasks)} sessions={sessions}
+              recent={projects} workspaces={homeWorkspaces} tasks={Object.values(state.tasks)} sessions={sessions}
               loading={(JSON.parse(sessionFolders) as string[]).some((folder) => !sessions[folder])}
               onOpen={openFolder} onWorkspace={openRecentWorkspace} onTask={selectTask} onSession={homeSession}
               onForget={(path) => setRecent((list) => list.filter((r) => r.path !== path))}
@@ -1510,10 +1585,10 @@ function Workspace() {
               {dock[w.id] && (dock[w.id].open || dockUsed[w.id]) && (
                 <>
                   {dock[w.id].open && !dockMax[w.id] && (dockPos === "bottom"
-                    ? <DockDivider value={dock[w.id].height} min={tokenSize(40) * 3} max={Math.max(tokenSize(40) * 3, window.innerHeight - tokenSize(40) * 5)} onDrag={(dy) => setDock((d) => ({ ...d, [w.id]: { ...d[w.id], height: Math.min(Math.max(d[w.id].height - dy, tokenSize(40) * 3), window.innerHeight - tokenSize(40) * 5) } }))} />
-                    : <SideDivider label="Resize terminal panel" value={dock[w.id].width ?? tokenSize(20) * 21} min={tokenSize(48) * 5} max={Math.max(tokenSize(48) * 5, window.innerWidth - tokenSize(40) * 10)} direction={dockPos === "right" ? -1 : 1} onDrag={(dx) => setDock((d) => ({ ...d, [w.id]: { ...d[w.id], width: Math.min(Math.max((d[w.id].width ?? tokenSize(20) * 21) + (dockPos === "right" ? -dx : dx), tokenSize(48) * 5), window.innerWidth - tokenSize(40) * 10) } }))} />)}
-                  <section {...takesBack("terminal", (item) => terminalsToPanel(w.id, item.pane!, item.surfaces))} className={cn("surface overflow-hidden rounded-xl", dockMax[w.id] ? "min-h-0 min-w-0 flex-1" : "shrink-0", !dock[w.id].open && "hidden")}
-                    style={dockMax[w.id] ? undefined : dockPos === "bottom" ? { height: dock[w.id].height } : { width: dock[w.id].width ?? 420 }}>
+                    ? <DockDivider value={dockHeight} min={tokenSize(40) * 3} max={Math.max(tokenSize(40) * 3, window.innerHeight - tokenSize(40) * 5)} onDrag={(dy) => setPanelSize((p) => ({ ...p, setting: defaultHeight, height: Math.min(Math.max((p.setting === defaultHeight && p.height ? p.height : dockHeight) - dy, tokenSize(40) * 3), window.innerHeight - tokenSize(40) * 5) }))} />
+                    : <SideDivider label="Resize terminal panel" value={panelSize.width ?? tokenSize(20) * 21} min={tokenSize(48) * 5} max={Math.max(tokenSize(48) * 5, window.innerWidth - tokenSize(40) * 10)} direction={dockPos === "right" ? -1 : 1} onDrag={(dx) => setPanelSize((p) => ({ ...p, width: Math.min(Math.max((p.width ?? tokenSize(20) * 21) + (dockPos === "right" ? -dx : dx), tokenSize(48) * 5), window.innerWidth - tokenSize(40) * 10) }))} />)}
+                  <section data-terminal-panel {...takesBack("terminal", (item) => terminalsToPanel(w.id, item.pane!, item.surfaces))} className={cn("surface overflow-hidden rounded-xl", dockMax[w.id] ? "min-h-0 min-w-0 flex-1" : "shrink-0", !dock[w.id].open && "hidden")}
+                    style={dockMax[w.id] ? undefined : dockPos === "bottom" ? { height: dockHeight } : { width: panelSize.width ?? 420 }}>
                     <Suspense fallback={<p className="p-4 text-small text-muted-foreground">Starting terminal…</p>}>
                       <TerminalPanel cwd={workspaceFolder(w)} active={dock[w.id].open && w.id === layouts.active} onClose={() => toggleDock(w.id)}
                         adopt={adopted[w.id]} onToEditor={(entry) => openTerminalTab(w.id, entry)}
@@ -1525,9 +1600,8 @@ function Workspace() {
                           ensureTasksFile(workspaceFolder(w)).then((path) => updateWs((x) => ({ ...x, root: addSurface(x.root, x.focused, { ...newSurface.file(path), viewer: "edit" } as Surface) }), w.id))
                             .catch((error) => toast({ title: "Could not open tasks.json", body: String(error), tone: "error" }));
                         }}
-                        actions={<>{w.folders.length > 1 && <Dropdown label="Terminal folder" value={workspaceFolder(w)} side="bottom"
-                          options={w.folders.map((folder) => ({ value: folder, label: folderName(folder), description: folder, icon: <Folder className="size-3" /> }))}
-                          onChange={(folder) => updateWs((x) => ({ ...x, lastFolder: folder }), w.id)} />}
+                        where={(folder, open) => terminalWhere(w, folder, open)}
+                        actions={<>
                         <div className="segmented" role="group" aria-label="Panel position">
                           {([["left", PanelLeft, "Move panel left"], ["bottom", PanelBottom, "Move panel to bottom"], ["right", PanelRight, "Move panel right"]] as const).map(([pos, Icon, label]) => (
                             <button key={pos} title={label} aria-label={label} aria-pressed={dockPos === pos}
@@ -1565,11 +1639,11 @@ function Workspace() {
               });
               return (
                 <>
-                  <SideDivider value={agentSide[w.id].width} min={tokenSize(20) * 15} max={Math.max(tokenSize(20) * 15, window.innerWidth - tokenSize(20) * 25)} onDrag={(dx) => setAgentSide((all) => ({ ...all, [w.id]: { ...all[w.id], width: Math.min(Math.max(all[w.id].width - dx, tokenSize(20) * 15), window.innerWidth - tokenSize(20) * 25) } }))} />
+                  <SideDivider value={panelSize.agents ?? side.width} min={tokenSize(20) * 15} max={Math.max(tokenSize(20) * 15, window.innerWidth - tokenSize(20) * 25)} onDrag={(dx) => setPanelSize((p) => ({ ...p, agents: Math.min(Math.max((p.agents ?? side.width) - dx, tokenSize(20) * 15), window.innerWidth - tokenSize(20) * 25) }))} />
                   {/* The task beside it keeps at least 8 × --space-64 when the window narrows; the sidebar never drops under
                       4 × --space-64 (or half the space), so neither becomes a strip. */}
                   <aside className="surface flex shrink-0 flex-col overflow-hidden rounded-xl" aria-label="Delegated agents"
-                    style={{ width: `clamp(min(calc(var(--space-64) * 4), 50%), ${side.width}px, calc(100% - var(--space-64) * 8))` }}
+                    style={{ width: `clamp(min(calc(var(--space-64) * 4), 50%), ${panelSize.agents ?? side.width}px, calc(100% - var(--space-64) * 8))` }}
                     {...takesBack("worker", (item) => {
                       item.surfaces.forEach((s) => s.kind === "worker" && openAgent(s.workerId));
                       updateWs((x) => ({ ...item.surfaces.reduce((y, s) => closeSurface(y, item.pane!, s.id), x), closed: x.closed }), w.id);
@@ -1664,6 +1738,12 @@ function Workspace() {
   );
 }
 
+/** Where a file picked in the tree opens: the pane in use beside the work area, so the tree keeps its space. */
+function fileTarget(w: WorkspaceState): Pane {
+  const beside = panes(w.root).filter((p) => p.id !== w.area?.pane);
+  return beside.find((p) => p.id === w.focused) ?? beside.find((p) => p.surfaces.some((s) => s.kind === "file")) ?? beside[0] ?? panes(w.root)[0];
+}
+
 const samePath = (a: string, b: string) => a.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === b.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 
 /** Opens a delegated agent as a pane: the first beside its parent (right), later ones stacked under the previous agent. */
@@ -1706,8 +1786,9 @@ function ThemeCard({ theme, label, selected, onSelect }: { theme: Theme; label: 
 /** A workspace's own name, or its folder's. */
 const wsName = (w: WorkspaceState) => w.name || folderName(w.folders[0] ?? "");
 
-function Rail({ order, models, state, attention, termAlerts, workspaces, active, saved, info, onHome, onOpenFolder, onWorkspace, onCloseWorkspace, onOpenSaved, onForgetSaved, onToggleSaved, onRename, onAddFolder, onTab, onCloseTab, onSelect, onNotifications, onSettings }: {
-  order: number; models: { name: string; provider: string }[]; state: State; attention: number; termAlerts: Record<string, { folder: string }>; workspaces: WorkspaceState[]; active: string | null;
+function Rail({ top, order, models, state, attention, termAlerts, workspaces, active, saved, info, onHome, onOpenFolder, onWorkspace, onCloseWorkspace, onOpenSaved, onForgetSaved, onToggleSaved, onRename, onAddFolder, onTab, onCloseTab, onSelect, onNotifications, onSettings }: {
+  /** In the title bar as one row of workspace tabs, instead of a column with their tabs below them. */
+  top: boolean; order: number; models: { name: string; provider: string }[]; state: State; attention: number; termAlerts: Record<string, { folder: string }>; workspaces: WorkspaceState[]; active: string | null;
   /** Saved workspaces that are closed now. */
   saved: WorkspaceState[]; info: (w: WorkspaceState, s: Surface) => SurfaceInfo;
   onHome: () => void; onOpenFolder: () => void; onWorkspace: (id: string) => void; onCloseWorkspace: (id: string) => void;
@@ -1724,6 +1805,53 @@ function Rail({ order, models, state, attention, termAlerts, workspaces, active,
   const tasksOf = (w: WorkspaceState) => state.order.map((id) => state.tasks[id]).filter((t) => t && hasFolder(w, t.folder));
   const open = current ? findAllTaskIds(current) : new Set<string>();
   const closedChats = current ? tasksOf(current).filter((t) => !t.parentId && !open.has(t.id)) : [];
+  const needsOf = (w: WorkspaceState) => tasksOf(w).filter((t) => t.status === "attention" || t.status === "paused").length
+    + Object.values(termAlerts).filter((a) => hasFolder(w, a.folder)).length;
+  const menuOf = (w: WorkspaceState): MenuItem[] => [
+    { label: "Rename", hint: "Double-click", run: () => setRenaming(w.id) },
+    { label: "Add folder to workspace", run: () => onAddFolder(w.id) },
+    { label: w.saved ? "Remove from saved" : "Save workspace", run: () => onToggleSaved(w) },
+    "-",
+    { label: "Close workspace", run: () => onCloseWorkspace(w.id) },
+  ];
+  const nameField = (w: WorkspaceState) => (
+    <input autoFocus defaultValue={wsName(w)} aria-label="Workspace name" onFocus={(e) => e.currentTarget.select()}
+      onBlur={(e) => { onRename(w.id, e.currentTarget.value); setRenaming(null); }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") { e.currentTarget.value = wsName(w); e.currentTarget.blur(); }
+      }}
+      className="min-w-0 flex-1 rounded-sm bg-background px-1 text-body outline-none" />
+  );
+  if (top) return (
+    <nav data-tauri-drag-region className="flex h-full min-w-0 flex-1 items-center gap-1 px-2" aria-label="Workspaces">
+      <IconButton label="Home" onClick={onHome}><House className="size-4 text-primary" /></IconButton>
+      <ul className="tab-strip flex min-w-0 items-center gap-1 overflow-x-auto">
+        {workspaces.map((w) => {
+          const needs = needsOf(w), running = tasksOf(w).some((t) => t.status === "running");
+          return (
+            <li key={w.id} onContextMenu={(e) => openMenu(e, menuOf(w))} onAuxClick={(e) => { if (e.button === 1) onCloseWorkspace(w.id); }}
+              className={cn("tab-fit group flex h-7 items-center gap-1 rounded-md pr-1 pl-2 text-small", w.id === active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground", needs > 0 && "workspace-attention")}>
+              {renaming === w.id ? nameField(w) : (
+                <button aria-current={w.id === active || undefined} onClick={() => onWorkspace(w.id)} onDoubleClick={() => setRenaming(w.id)} title={`${w.folders.join("\n")}\nDouble-click to rename`} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                  {running ? <StatusDot status="running" /> : <FolderOpen className={cn("size-4 shrink-0", w.id === active && "text-primary")} />}
+                  <span className="min-w-0 flex-1 truncate">{wsName(w)}</span>
+                </button>
+              )}
+              {needs > 0 && <span className="rounded-full bg-review px-1.5 text-tiny text-primary-foreground">{needs}</span>}
+              <button aria-label={`Close workspace ${wsName(w)}`} onClick={() => onCloseWorkspace(w.id)} className="interactive shrink-0 rounded-sm p-0.5 hover:bg-muted"><X className="size-3" /></button>
+            </li>
+          );
+        })}
+      </ul>
+      <IconButton label="Open folder (Ctrl+O)" onClick={onOpenFolder}><Plus className="size-4" /></IconButton>
+      <span data-tauri-drag-region className="h-full min-w-8 flex-1" />
+      {saved.length > 0 && <Menu label="Saved workspaces" trigger={<Bookmark className="size-4" />} items={saved.map((w) => ({ label: wsName(w), hint: w.folders[0], run: () => onOpenSaved(w) }))} />}
+      {closedChats.length > 0 && <Menu label="Closed chats" trigger={<MessagesSquare className="size-4" />} items={closedChats.map((t) => ({ label: t.title, hint: t.model, run: () => onSelect(t.id) }))} />}
+      <IconButton label="Notifications" badge={attention} onClick={onNotifications}><Bell className="size-4" /></IconButton>
+      <IconButton label="Settings" onClick={onSettings}><Settings className="size-4" /></IconButton>
+    </nav>
+  );
   return (
     <nav style={{ order }} className="surface flex w-64 shrink-0 flex-col rounded-xl" aria-label="Workspaces">
       <div className="flex items-center justify-between px-4 pt-4 pb-2">
@@ -1745,34 +1873,18 @@ function Rail({ order, models, state, attention, termAlerts, workspaces, active,
         <ul className="flex flex-col gap-1">
           {workspaces.map((w, i) => {
             const tasks = tasksOf(w);
-            const needs = tasks.filter((t) => t.status === "attention" || t.status === "paused").length
-              + Object.values(termAlerts).filter((a) => hasFolder(w, a.folder)).length;
+            const needs = needsOf(w);
             const running = tasks.filter((t) => t.status === "running").length;
             const selected = w.id === active;
-            const menu: MenuItem[] = [
-              { label: "Rename", hint: "Double-click", run: () => setRenaming(w.id) },
-              { label: "Add folder to workspace", run: () => onAddFolder(w.id) },
-              { label: w.saved ? "Remove from saved" : "Save workspace", run: () => onToggleSaved(w) },
-              "-",
-              { label: "Close workspace", run: () => onCloseWorkspace(w.id) },
-            ];
             return (
               <li key={w.id}>
-                <div onContextMenu={(e) => openMenu(e, menu)}
+                <div onContextMenu={(e) => openMenu(e, menuOf(w))}
                   className={cn("group flex h-8 items-center gap-1 rounded-md pr-2 pl-1", selected ? "bg-accent" : "hover:bg-accent", needs > 0 && "workspace-attention")}>
                   <button aria-label={`${folded[w.id] ? "Show" : "Hide"} tabs of ${wsName(w)}`} aria-expanded={!folded[w.id]} onClick={() => setFolded((f) => ({ ...f, [w.id]: !f[w.id] }))}
                     className="interactive shrink-0 rounded-sm p-0.5 text-muted-foreground hover:text-foreground">
                     {folded[w.id] ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
                   </button>
-                  {renaming === w.id ? (
-                    <input autoFocus defaultValue={wsName(w)} aria-label="Workspace name" onFocus={(e) => e.currentTarget.select()}
-                      onBlur={(e) => { onRename(w.id, e.currentTarget.value); setRenaming(null); }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") e.currentTarget.blur();
-                        if (e.key === "Escape") { e.currentTarget.value = wsName(w); e.currentTarget.blur(); }
-                      }}
-                      className="min-w-0 flex-1 rounded-sm bg-background px-1 text-body outline-none" />
-                  ) : (
+                  {renaming === w.id ? nameField(w) : (
                     <button onClick={() => onWorkspace(w.id)} onDoubleClick={() => setRenaming(w.id)} title={`${w.folders.join("\n")}\nDouble-click to rename`} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                       <FolderOpen className={cn("size-4 shrink-0", selected ? "text-primary" : "text-muted-foreground")} />
                       <span className="min-w-0 flex-1 truncate text-body font-medium">{wsName(w)}</span>
@@ -1791,7 +1903,7 @@ function Rail({ order, models, state, attention, termAlerts, workspaces, active,
                 {!folded[w.id] && (
                   <ul className="mt-0.5 flex flex-col pl-5" aria-label={`Open tabs in ${wsName(w)}`}>
                     {/* Work only: the views (Files, Changes, Search, Browser, History) have the icon bar. */}
-                    {panes(w.root).flatMap((p) => p.surfaces.filter((x) => x.kind !== "side" && x.kind !== "browser").map((x) => {
+                    {panes(w.root).flatMap((p) => p.surfaces.filter((x) => x.kind !== "side" && x.kind !== "browser" && x.kind !== "start").map((x) => {
                       const tab = info(w, x);
                       const shown = selected && p.active === x.id;
                       return (
@@ -2096,7 +2208,7 @@ function TaskView({ branch, agents, onReview, onCompact, onEdit, onVersion, onSt
 
 function Banner({ icon, text, action }: { icon: React.ReactNode; text: string; action: React.ReactNode }) {
   return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={small}
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={small}
       className="mb-2 flex items-center gap-3 rounded-lg bg-review-bg px-4 py-2 text-small">
       {icon}<span className="flex-1">{text}</span>{action}
     </motion.div>
@@ -2109,7 +2221,7 @@ function ContinueChooser({ task, models, onContinue }: { task: Task; models: { n
   const [picked, setChoice] = useState("");
   const choice = models.some((m) => m.name === picked) ? picked : other;
   return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={spring}
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring}
       className="surface-raised mb-2 rounded-xl p-4">
       <p className="text-title font-semibold text-heading">Where do you want to continue?</p>
       <p className="mb-3 text-small text-muted-foreground">{task.status === "paused" ? `${task.provider || task.model} reached its usage limit. Your progress is saved.`
@@ -2161,7 +2273,7 @@ function MessageView({ message, folder }: { message: Task["messages"][number]; f
   }
   if (message.role === "user") {
     return (
-      <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={small}
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={small}
         className="message ml-auto min-w-0 wrap-anywhere max-w-[85%] rounded-xl bg-accent px-4 py-2 whitespace-pre-wrap">
         {message.speaker !== "You" && <span className="mb-1 block text-tiny text-muted-foreground">{message.speaker}</span>}
         {splitAttachments(message.text).text}
@@ -2182,7 +2294,7 @@ function MessageView({ message, folder }: { message: Task["messages"][number]; f
 function AgentPane({ agent, selected, onOpen, onReview }: { agent: Task; selected: boolean; onOpen: () => void; onReview: () => void }) {
   const reply = [...agent.messages].reverse().find((m) => m.role === "assistant");
   return (
-    <motion.section initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} transition={spring}
+    <motion.section initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={spring}
       className={cn("surface flex max-h-80 min-h-40 flex-col rounded-xl", selected && "outline-2 outline-primary")}>
       <header className="flex items-center gap-2 border-b line px-4 py-2">
         <StatusDot outcome={agent.outcome} status={agent.status} />
@@ -2240,7 +2352,7 @@ function Notifications({ notices, tasks, onOpen, onClose }: { notices: Task[]; t
               <ul className="flex flex-col gap-1">
                 <AnimatePresence initial={false}>
                   {group.items.map((t) => (
-                    <motion.li key={t.id} initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 8 }} transition={small}>
+                    <motion.li key={t.id} initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1 }} exit={{ opacity: 0, x: 8 }} transition={small}>
                       <button onClick={() => onOpen(t)} className="interactive flex w-full items-start gap-2 rounded-md px-2 py-2 text-left hover:bg-accent">
                         <StatusDot outcome={t.outcome} status={t.status} className="mt-2" />
                         <span className="min-w-0">

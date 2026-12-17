@@ -318,7 +318,7 @@ function ImageViewer({ folder, path, onClose }: { folder: string; path: string; 
   useEffect(() => {
     const el = stage.current;
     if (!el) return;
-    const measure = () => { const pad = parseFloat(getComputedStyle(el).getPropertyValue("--space-16")); setViewport({ w: Math.max(0, el.clientWidth - pad * 2), h: Math.max(0, el.clientHeight - pad * 2) }); };
+    const measure = () => { if (!el.clientWidth) return; const pad = parseFloat(getComputedStyle(el).getPropertyValue("--space-16")); setViewport({ w: Math.max(0, el.clientWidth - pad * 2), h: Math.max(0, el.clientHeight - pad * 2) }); };
     const observer = new ResizeObserver(measure); observer.observe(el); measure();
     return () => observer.disconnect();
   }, [src]);

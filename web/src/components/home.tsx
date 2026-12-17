@@ -8,7 +8,8 @@ import { useToast } from "./toast";
 import { hasFolder, type WorkspaceState } from "../layout";
 import { ProviderIcon } from "./provider-icon";
 
-export interface Recent { path: string; opened: number }
+/** editor: the folder comes from that editor's own recent list, not from Vmux. */
+export interface Recent { path: string; opened: number; editor?: string }
 export interface Session { provider: string; id: string; title: string; updated: number }
 
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
@@ -126,8 +127,8 @@ export function Home({ recent, workspaces, tasks, sessions, loading, onOpen, onW
       icon: <Layers className="size-4" />, open: () => onWorkspace(w),
     })) },
     { title: "Recent chats", icon: <MessageSquare className="size-4" />, empty: loading ? "Looking for sessions…" : "Start a session below to begin a chat.", items: chats },
-    { title: "Recent folders", icon: <Clock className="size-4" />, empty: "Folders you open appear here.", items: recent.map((r): HomeItem => ({
-      id: `folder:${r.path.toLowerCase().replace(/\\/g, "/")}`, title: folderName(r.path), detail: r.path, meta: ago(r.opened),
+    { title: "Recent folders", icon: <Clock className="size-4" />, empty: "Folders you open here or in VS Code, Cursor or Zed appear here.", items: recent.map((r): HomeItem => ({
+      id: `folder:${r.path.toLowerCase().replace(/\\/g, "/")}`, title: folderName(r.path), detail: r.editor ? `${r.editor}: ${r.path}` : r.path, meta: ago(r.opened),
       icon: <FolderOpen className="size-4" />, open: () => onOpen(r.path),
     })) },
   ].map((section) => ({ ...section, items: section.items.filter((item) => !hidden.includes(item.id))

@@ -83,7 +83,7 @@ export const SETTINGS: SettingDef[] = [
   { key: "terminal.copyOnSelect", page: "terminal", section: "Behavior", label: "Copy on select", description: "Selecting text copies it to the clipboard.", type: yes, default: true },
   { key: "terminal.panelPosition", page: "terminal", section: "Panel", label: "Panel position", description: "Where the terminal panel opens, like VS Code's panel. The buttons in the panel change it too.",
     type: { kind: "select", options: [{ value: "bottom", label: "Bottom" }, { value: "right", label: "Right" }, { value: "left", label: "Left" }] }, default: "bottom" },
-  { key: "terminal.panelHeight", page: "terminal", section: "Panel", label: "Panel height", description: "Height of the bottom terminal panel when first opened.", type: { kind: "number", min: 120, max: 800, step: 10, unit: "px" }, default: 280 },
+  { key: "terminal.panelHeight", page: "terminal", section: "Panel", label: "Panel height", description: "Height of the bottom terminal panel. Dragging its edge overrides this until you change it here.", type: { kind: "number", min: 120, max: 800, step: 10, unit: "px" }, default: 280 },
 
   // Editor
   { key: "editor.markdownView", page: "editor", section: "Markdown", label: "Default view", description: "How Markdown files open.",
@@ -93,7 +93,7 @@ export const SETTINGS: SettingDef[] = [
 
   // Agents (defaults; the agent list and MCP servers are custom sections on the page)
   { key: "agents.defaultModel", page: "agents", section: "Defaults", label: "Default model", description: "Model for new tasks. /model in a chat changes it too.", type: { kind: "text", placeholder: "Opus 5.5" }, default: "Opus 5.5" },
-  { key: "agents.defaultPermission", page: "agents", section: "Defaults", label: "Default permission", description: "Permission mode for new tasks.", type: { kind: "text", placeholder: "Ask for approval" }, default: "Ask for approval" },
+  { key: "agents.defaultPermission", page: "agents", section: "Defaults", label: "Default permission", description: "Permission mode for new tasks.", type: { kind: "select", options: ["Ask for approval", "Read only", "Edit mode", "Auto mode", "God mode"].map((value) => ({ value, label: value })) }, default: "Ask for approval" },
   { key: "showAgents", page: "agents", section: "Delegation", label: "Open delegated agents as panes", description: "Each agent opens as a split beside its task. Each task can override this.", type: yes, default: true },
   { key: "simulateLimit", page: "agents", section: "Testing", label: "Simulate usage limit", description: "New tasks pause after their first turn and ask where to continue.", userOnly: true, type: yes, default: false },
 

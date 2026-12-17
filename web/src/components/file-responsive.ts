@@ -8,6 +8,7 @@ export function useNarrowPane() {
     const el = ref.current;
     if (!el) return;
     const measure = () => {
+      if (!el.clientWidth) return; // Hidden behind another tab or workspace: keep the layout it had.
       const style = getComputedStyle(el);
       const unit = parseFloat(style.getPropertyValue("--space-64"));
       const zoom = parseFloat(style.getPropertyValue("--content-zoom")) || 1;

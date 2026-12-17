@@ -1,23 +1,3 @@
-/* Keep native window glass; routine chrome uses opaque semantic surfaces. */
-[data-theme="glass"] {
-  --surface: var(--card);
-  --surface-raised: var(--popover);
-  --surface-line: var(--border);
-  --surface-shadow: none !important;
-}
-[data-theme="glass"] .surface,
-[data-theme="glass"] .app-shell > nav.surface,
-[data-theme="glass"] .app-shell > aside.surface,
-[data-theme="glass"] .app-col .surface {
-  background: var(--card) !important;
-  border-color: var(--border);
-}
-[data-theme="glass"] .surface-raised {
-  background: var(--popover) !important;
-  border-color: var(--border);
-  box-shadow: none !important;
-  backdrop-filter: none;
-}
 .titlebar button.window-close:is(:hover, :focus-visible) {
   background-color: var(--destructive) !important;
   color: var(--destructive-foreground);
@@ -25,5 +5,4 @@
 .pane-divider:focus-visible { outline: calc(var(--space-4) / 2) solid var(--ring); outline-offset: calc(var(--space-4) / -2); }
 .home-recents { grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--space-64) * 7)), 1fr)); }
 
-[data-theme="glass"] .app-shell > nav.surface,
-[data-theme="glass"] .app-shell > aside.surface { box-shadow: none !important; }
+

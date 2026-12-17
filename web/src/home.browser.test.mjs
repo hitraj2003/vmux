@@ -117,7 +117,7 @@ try {
   const click = selector => evaluate(`(() => { const target = document.querySelector(${JSON.stringify(selector)}); if (!target) throw new Error("Missing target: " + ${JSON.stringify(selector)}); target.click(); })()`);
   const clickText = (selector,text) => evaluate(`(() => { const target = Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(e=>e.textContent.trim()===${JSON.stringify(text)}); if(!target) throw new Error("Missing target: " + ${JSON.stringify(selector)} + " exact text " + ${JSON.stringify(text)}); target.click(); })()`);
   const input = (selector,value) => evaluate(`(()=>{const el=Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(el=>el.getClientRects().length);Object.getOwnPropertyDescriptor(el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-  const home = '[aria-label="Home"]';
+  const home = 'div[aria-label="Home"]';
   const section = title => `${home} section[aria-label="Recent ${title}"]`;
   const goHome = async () => {await click('button[title="Home"]');await wait(`!!document.querySelector('${home}')`,"Home returns");};
   const sendText = async (selector,text) => {await input(selector,text);await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(el=>el.getClientRects().length).focus()`);await cdp("Input.dispatchKeyEvent",{type:"keyDown",key:"Enter",code:"Enter",windowsVirtualKeyCode:13});};
@@ -152,21 +152,34 @@ try {
   assert.doesNotMatch(await evaluate(`document.querySelector('${home}').innerText`),/New folder/);
   console.log("PASS startup Home; five per list; named multi-folder workspaces; no mounted editors; saved tabs retained; last folder and local branch");
 
+  // The mock engine does not list "Ask for approval", like an engine that has not answered yet.
+  assert.deepEqual(await evaluate(`(()=>{const b=document.querySelector('${home} button[aria-label="Permissions: Ask for approval"]');return [b.textContent,!!b.querySelector('svg'),b.scrollWidth<=b.clientWidth]})()`),["",true,true]);
+  console.log("PASS permission button stays an icon when the engine does not list the mode");
+
   const row = `${home} [data-sign-in="Claude Code"]`;
   await wait(`!!document.querySelector('${row}')`,"sign-in shown when a login is missing");
   assert.equal(await evaluate(`!!document.querySelector('${home} [data-sign-in="Codex"]')`),false);
   await clickText(`${row} button`,"Sign in to Claude");
-  await wait(`document.querySelector('${row}').innerText.includes('Finish signing in')`,"sign-in progress");
+  await wait(`document.querySelector('${row}').innerText.includes('Starting the sign-in')`,"sign-in progress");
   assert.ok(await evaluate(`__mock.calls.some(c=>c.command==='engine_send'&&c.args.line==='{"op":"login","provider":"Claude Code"}')`));
+  const sent = (line) => evaluate(`__mock.calls.some(c=>c.command==='engine_send'&&c.args.line===${JSON.stringify(JSON.stringify(line))})`);
+  await evaluate(`__mock.emit({kind:'login_link',id:'login:Claude Code',provider:'Claude Code',url:'https://claude.ai/oauth/test'})`);
+  await wait(`document.querySelector('${row}').innerText.includes('Copy link')`,"sign-in link");
+  await clickText(`${row} button`,"Open sign-in page");
+  assert.ok(await sent({op:"login_open",provider:"Claude Code"}));
+  await evaluate(`document.querySelector('${row} input').focus()`);
+  await cdp("Input.insertText",{text:"abc#1"});
+  await clickText(`${row} button`,"Submit code");
+  assert.ok(await sent({op:"login_code",code:"abc#1",provider:"Claude Code"}));
+  if (process.env.SIGN_IN_SHOT) (await import("node:fs")).writeFileSync(process.env.SIGN_IN_SHOT, Buffer.from((await cdp("Page.captureScreenshot",{format:"png"})).data,"base64"));
   await clickText(`${row} button`,"Cancel");
   assert.ok(await evaluate(`__mock.calls.some(c=>c.command==='engine_send'&&c.args.line==='{"op":"cancel","id":"login:Claude Code"}')`));
   await evaluate(`__mock.emit({kind:'login',id:'login:Claude Code',provider:'Claude Code',error:'Sign-in failed here.',stopped:false})`);
   await wait(`document.querySelector('${row} [role="alert"]')?.textContent==='Sign-in failed here.'`,"sign-in error");
-  if (process.env.SIGN_IN_SHOT) (await import("node:fs")).writeFileSync(process.env.SIGN_IN_SHOT, Buffer.from((await cdp("Page.captureScreenshot",{format:"png"})).data,"base64"));
   await clickText(`${row} button`,"Sign in to Claude");
   await evaluate(`__mock.emit({kind:'login',id:'login:Claude Code',provider:'Claude Code',error:'',stopped:false})`);
   await wait(`!document.querySelector('${row}')`,"sign-in row leaves after success");
-  console.log("PASS sign-in row: progress, cancel, error, success");
+  console.log("PASS sign-in row: progress, link, code, cancel, error, success");
 
   for(const [title,label] of [["workspaces","Workspace 3"],["chats","Vmux chat 3"],["folders","Project3"]]) {
     await click(`${section(title)} button[aria-label="Pin ${label}"]`);

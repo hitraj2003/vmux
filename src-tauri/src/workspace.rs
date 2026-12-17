@@ -32,7 +32,7 @@ fn plain(path: &Path) -> String {
 
 /// One directory level, folders first. Hidden and ignored entries follow .gitignore.
 #[tauri::command]
-pub fn list_dir(root: String, path: String) -> Result<Vec<Entry>, String> {
+pub async fn list_dir(root: String, path: String) -> Result<Vec<Entry>, String> {
     let dir = inside(&root, &path)?;
     let mut entries: Vec<Entry> = ignore::WalkBuilder::new(&dir)
         .max_depth(Some(1))
@@ -69,7 +69,7 @@ pub async fn list_files(root: String) -> Result<Vec<String>, String> {
 
 /// Image as a data URL for the image viewer. Up to 50 MB.
 #[tauri::command]
-pub fn read_image(root: String, path: String) -> Result<String, String> {
+pub async fn read_image(root: String, path: String) -> Result<String, String> {
     let file = inside(&root, &path)?;
     let size = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
     if size > 50 * 1024 * 1024 {
@@ -97,7 +97,7 @@ pub fn read_image(root: String, path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn read_text(root: String, path: String) -> Result<String, String> {
+pub async fn read_text(root: String, path: String) -> Result<String, String> {
     let file = inside(&root, &path)?;
     let size = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
     if size > MAX_PREVIEW {

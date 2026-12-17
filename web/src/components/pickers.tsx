@@ -84,17 +84,15 @@ export function SandboxToggle({ on, onChange }: { on: boolean; onChange: (on: bo
 export function PermissionPicker({ value, permissions, onChange, side }: {
   value: string; permissions: string[]; onChange: (v: string) => void; side?: "top" | "bottom";
 }) {
-  const options: Option[] = permissions.map((p) => {
-    const info = PERMISSION_INFO[p];
-    const Icon = info?.icon ?? Hand;
-    return {
-      value: p, label: p, description: info?.description,
-      icon: <Icon className={cn("size-4", p === "God mode" ? "text-destructive" : "text-muted-foreground")} />,
-    };
-  });
-  const current = options.find((o) => o.value === value);
+  const icon = (p: string) => {
+    const Icon = PERMISSION_INFO[p]?.icon ?? Hand;
+    return <Icon className={cn("size-4", p === "God mode" ? "text-destructive" : "text-muted-foreground")} />;
+  };
+  // The engine sends its list after the window opens. Until then the known modes are offered.
+  const options: Option[] = (permissions.length ? permissions : Object.keys(PERMISSION_INFO))
+    .map((p) => ({ value: p, label: p, description: PERMISSION_INFO[p]?.description, icon: icon(p) }));
   return <Dropdown label="Permissions" value={value} options={options} onChange={onChange} side={side} width="w-72" plain title={`Permissions: ${value}`}
-    trigger={current?.icon} />;
+    trigger={icon(value)} />;
 }
 
 /** Effort as a slider: click a stop or drag. The fill and the handle glide to the new stop. */

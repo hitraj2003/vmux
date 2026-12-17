@@ -1,6 +1,8 @@
 // Workspaces hold folders and a tree of panes.
 // A pane holds tabs ("surfaces"): a task chat, a terminal, a file, a diff, or the start page.
 
+import type { RevisionDiff } from "./api";
+
 export type Surface = { pinned?: boolean; folder?: string } & (
   | { id: string; kind: "start" }
   | { id: string; kind: "task"; taskId: string }
@@ -9,7 +11,9 @@ export type Surface = { pinned?: boolean; folder?: string } & (
   | { id: string; kind: "file"; path: string; viewer?: "text" | "edit" | "image"; tree?: boolean;
       /** Opened by double-click in the tree: the next file gets its own tab instead of replacing this one. */
       keep?: boolean }
-  | { id: string; kind: "diff"; path: string; staged: boolean }
+  | { id: string; kind: "diff"; path: string; staged: boolean;
+      /** Set for a file of a commit, opened from the history. */
+      revision?: RevisionDiff }
   | { id: string; kind: "worker"; workerId: string }
   // Work area views. A file with tree set shows the file tree beside it.
   | { id: string; kind: "side"; tab: SideTab }
@@ -26,7 +30,9 @@ export type Node = Pane | Split;
 export interface WorkspaceState { id: string; folders: string[]; name?: string; lastFolder?: string; saved?: boolean; root: Node; focused: string; zoomed?: string;
   closed?: { surface: Surface; pane: string; index: number; area: boolean }[];
   /** The work area: a pane in the tree that can be closed (hidden, its tabs stay alive) and opened again. */
-  area?: { pane: string; open: boolean } | null }
+  area?: { pane: string; open: boolean } | null;
+  /** Width share the work area last had, for when it is closed for good and opened again. */
+  areaShare?: number }
 export interface Layouts { workspaces: WorkspaceState[]; active: string | null }
 
 const pathKey = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -100,19 +106,26 @@ function addAtSide(root: Node, pane: Pane, left: boolean, share = 0.45): Node {
   return { type: "split", id: lid("x"), dir: "row", children: left ? [pane, root] : [root, pane], sizes: left ? [share, 1 - share] : [1 - share, share] };
 }
 
+/** Width share of the work area, when it sits in the outermost row. */
+function shareOf(root: Node, paneId: string): number | undefined {
+  if (root.type !== "split" || root.dir !== "row") return undefined;
+  const i = root.children.findIndex((c) => c.type === "pane" && c.id === paneId);
+  return i < 0 ? undefined : root.sizes[i] / root.sizes.reduce((a, b) => a + b, 0);
+}
+
 /** Shows a view in the work area, making the area when it has none. */
 export function openArea(ws: WorkspaceState, surface: Surface, left: boolean, focus = true): WorkspaceState {
   const known = ws.area && findPane(ws.root, ws.area.pane);
   if (known) return { ...ws, area: { pane: known.id, open: true }, focused: known.id, root: addSurface(ws.root, known.id, surface) };
   const pane = newPane(surface);
-  return { ...ws, root: addAtSide(ws.root, pane, left), area: { pane: pane.id, open: true }, focused: focus ? pane.id : ws.focused };
+  return { ...ws, root: addAtSide(ws.root, pane, left, ws.areaShare), area: { pane: pane.id, open: true }, focused: focus ? pane.id : ws.focused };
 }
 
 /** Moves the work area to the left or right edge. */
 export function placeArea(ws: WorkspaceState, left: boolean): WorkspaceState {
   const pane = ws.area && findPane(ws.root, ws.area.pane);
-  const rest = pane && removePane(ws.root, pane.id);
-  return pane && rest ? { ...ws, root: addAtSide(rest, pane, left) } : ws;
+  const rest = pane && removePane(ws.root, pane.id, true);
+  return pane && rest ? { ...ws, root: addAtSide(rest, pane, left, shareOf(ws.root, pane.id) ?? ws.areaShare) } : ws;
 }
 
 /** Keeps the work area valid: gone when its last tab closed, and never the only pane. */
@@ -120,8 +133,9 @@ export function fixArea(ws: WorkspaceState): WorkspaceState {
   if (!ws.area) return ws;
   const list = panes(ws.root), id = ws.area.pane;
   if (!list.some((p) => p.id === id)) return { ...ws, area: null };
-  let next = ws;
-  if (list.length === 1) next = { ...ws, root: addAtSide(ws.root, newPane(newSurface.start()), true, 0.55), zoomed: undefined };
+  const share = shareOf(ws.root, id);
+  let next = share === undefined || share === ws.areaShare ? ws : { ...ws, areaShare: share };
+  if (list.length === 1) next = { ...next, root: addAtSide(ws.root, newPane(newSurface.start()), true, 1 - (ws.areaShare ?? 0.45)), zoomed: undefined };
   if (!next.area!.open && next.focused === id) next = { ...next, focused: panes(next.root).find((p) => p.id !== id)!.id };
   return !next.area!.open && next.zoomed === id ? { ...next, zoomed: undefined } : next;
 }
@@ -182,17 +196,21 @@ export function splitPane(root: Node, paneId: string, dir: "row" | "col", added:
   return place(root);
 }
 
-/** Removes a pane; a split left with one child collapses into it. */
-export function removePane(root: Node, paneId: string): Node | null {
+/** Removes a pane; a split left with one child collapses into it. Its neighbor takes the space, so the other panes
+ *  stay where they are. The work area took its space from every pane and gives it back the same way (shared). */
+export function removePane(root: Node, paneId: string, shared = false): Node | null {
   if (root.type === "pane") return root.id === paneId ? null : root;
   const kept: Node[] = [];
   const sizes: number[] = [];
+  let free = 0, at = 0;
   root.children.forEach((child, i) => {
-    const next = removePane(child, paneId);
+    const next = removePane(child, paneId, shared);
     if (next) { kept.push(next); sizes.push(root.sizes[i]); }
+    else { free = root.sizes[i]; at = Math.max(0, i - 1); }
   });
   if (!kept.length) return null;
   if (kept.length === 1) return kept[0];
+  if (!shared) sizes[at] += free;
   const total = sizes.reduce((a, b) => a + b, 0);
   return { ...root, children: kept, sizes: sizes.map((s) => s / total) };
 }
@@ -228,7 +246,7 @@ export function closeSurface(ws: WorkspaceState, paneId: string, surfaceId: stri
     const active = pane.active === surfaceId ? rest[Math.max(0, index - 1)].id : pane.active;
     return { ...ws, root: updatePane(ws.root, paneId, () => ({ ...pane, surfaces: rest, active })) };
   }
-  const root = removePane(ws.root, paneId);
+  const root = removePane(ws.root, paneId, ws.area?.pane === paneId);
   if (!root) {
     const fresh = newPane(newSurface.start());
     return { ...ws, root: fresh, focused: fresh.id, zoomed: undefined };

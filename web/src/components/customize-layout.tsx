@@ -4,8 +4,8 @@ import { Check } from "lucide-react";
 import { Dialog } from "../ui";
 
 /** Parts of the window outside the panes, the same in every workspace. */
-export interface ViewPrefs { rail: boolean; icons: boolean; railRight: boolean; areaLeft: boolean; zen: boolean }
-export const VIEW_DEFAULTS: ViewPrefs = { rail: true, icons: true, railRight: false, areaLeft: false, zen: false };
+export interface ViewPrefs { rail: boolean; railTop: boolean; icons: boolean; railRight: boolean; areaLeft: boolean; zen: boolean }
+export const VIEW_DEFAULTS: ViewPrefs = { rail: true, railTop: true, icons: true, railRight: false, areaLeft: false, zen: false };
 
 export interface LayoutOption { label: string; group: string; on: boolean; keys?: string; disabled?: boolean; run: () => void }
 
@@ -14,7 +14,7 @@ const PRESETS_KEY = "wmux.viewPresets";
 function loadPresets(): LayoutPreset[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(PRESETS_KEY) ?? "[]");
-    return Array.isArray(value) ? value.filter((p) => p && typeof p.name === "string" && p.name.trim() && p.view && Object.keys(VIEW_DEFAULTS).every((key) => typeof p.view[key] === "boolean") && ["bottom", "left", "right"].includes(p.dockPosition)) : [];
+    return Array.isArray(value) ? value.map((p) => p?.view ? { ...p, view: { railTop: false, ...p.view } } : p).filter((p) => p && typeof p.name === "string" && p.name.trim() && p.view && Object.keys(VIEW_DEFAULTS).every((key) => typeof p.view[key] === "boolean") && ["bottom", "left", "right"].includes(p.dockPosition)) : [];
   } catch { return []; }
 }
 export function CustomizeLayout({ open, options, onReset, onClose, view, dockPosition, onApply }: { open: boolean; options: LayoutOption[]; onReset: () => void; onClose: () => void; view: ViewPrefs; dockPosition: LayoutPreset["dockPosition"]; onApply: (preset: LayoutPreset) => void }) {

@@ -249,7 +249,8 @@ impl State {
             "worker_reply" | "worker_stop" => &["worker"],
             "references" => &["id", "name", "folder"],
             "agent_action" => &["id", "action", "agent"],
-            "login" => &["provider"],
+            "login" | "login_open" => &["provider"],
+            "login_code" => &["provider", "code"],
             _ => &[],
         };
         if let Some(key) = required.iter().find(|k| c.get(**k).is_none()) {
@@ -294,6 +295,13 @@ impl State {
                 let turn = self.register(&id);
                 let state = self.clone();
                 std::thread::spawn(move || login::login(state, provider, turn));
+            }
+            "login_open" | "login_code" => {
+                let provider = s(&c["provider"]);
+                let result = if op == "login_open" { login::open(provider) } else { login::code(provider, s(&c["code"])) };
+                if let Err(error) = result {
+                    self.emit(json!({"id":login::id(provider), "kind":"login_problem", "provider":provider, "error":error}));
+                }
             }
             "close" => {
                 let state = self.clone();

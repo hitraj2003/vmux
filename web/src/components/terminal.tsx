@@ -38,7 +38,7 @@ function termTheme() {
   const bg = cssVar("--card") || cssVar("--background");
   const light = document.documentElement.dataset.mode !== "dark";
   return {
-    background: bg, foreground: cssVar("--foreground"), cursor: cssVar("--foreground"), cursorAccent: bg,
+    background: document.documentElement.dataset.theme === "glass" && /^#[0-9a-f]{6}$/i.test(bg) ? `${bg}00` : bg, foreground: cssVar("--foreground"), cursor: cssVar("--foreground"), cursorAccent: bg,
     selectionBackground: cssVar("--accent"),
     ...(light ? ANSI_LIGHT : ANSI_DARK),
   };
@@ -91,7 +91,7 @@ function startShell(key: string, host: HTMLElement, cwd: string, values: Record<
   const term = new Terminal({
     ...termOptions(values),
     windowsPty: { backend: "conpty" },
-    theme: termTheme(),
+    theme: termTheme(), allowTransparency: true,
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
@@ -139,28 +139,38 @@ function startShell(key: string, host: HTMLElement, cwd: string, values: Record<
   term.onSelectionChange(() => {
     if (shell.copyOnSelect && term.hasSelection()) navigator.clipboard.writeText(term.getSelection()).catch(() => {});
   });
+  // One press or click pastes once. Reading the clipboard can take a moment, and pastes asked for meanwhile would all land
+  // together when it answers, so they are dropped.
+  let pasting = false;
+  const paste = (empty?: () => void) => {
+    if (pasting) return;
+    pasting = true;
+    navigator.clipboard.readText().then((text) => { if (text) term.paste(text); else empty?.(); }, () => empty?.()).finally(() => { pasting = false; });
+  };
   // Windows Terminal keys: Ctrl+C copies only with a selection, else it reaches the program (stops a server).
   // Ctrl+V / Ctrl+Shift+V paste text. Alt+V and Ctrl+V with an image go to the program, which reads the clipboard image itself.
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== "keydown") return true;
     const k = e.key.toLowerCase();
-    if (e.ctrlKey && !e.altKey && k === "f") { e.preventDefault(); shell.find?.(); return false; }
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && k === "f") { e.preventDefault(); shell.find?.(); return false; }
     if (e.ctrlKey && !e.altKey && k === "c" && (e.shiftKey || term.hasSelection())) {
       if (term.hasSelection()) { navigator.clipboard.writeText(term.getSelection()).catch(() => {}); term.clearSelection(); }
       e.preventDefault(); return false;
     }
     if (e.ctrlKey && !e.altKey && k === "v") {
       e.preventDefault();
-      navigator.clipboard.readText().then((text) => { if (text) term.paste(text); else termWrite(pty, "").catch(() => {}); }).catch(() => termWrite(pty, "").catch(() => {}));
+      if (!e.repeat) paste(() => { termWrite(pty, "").catch(() => {}); });
       return false;
     }
     return true;
   });
+  // A program that follows the mouse would get the right-click too and could paste on its own.
+  el.addEventListener("mousedown", (e) => { if (e.button === 2) e.stopPropagation(); }, true);
   // Right-click: copy the selection, or paste.
   el.addEventListener("contextmenu", (e) => {
     e.preventDefault(); e.stopPropagation();
     if (term.hasSelection()) { navigator.clipboard.writeText(term.getSelection()).catch(() => {}); term.clearSelection(); }
-    else navigator.clipboard.readText().then((text) => text && term.paste(text)).catch(() => {});
+    else paste();
   });
   term.onBell(() => shell.alert?.({ title: "Terminal", body: "Bell" }));
   term.onData((data) => { termWrite(pty, data).catch(() => {}); });
@@ -258,7 +268,7 @@ export function TerminalView({ id, cwd, active, focused = true, shell: program, 
   const searchTool = "interactive rounded-md p-1 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50";
   return <div className={cn("flex h-full min-h-0 flex-col", !active && "hidden")}
     onKeyDownCapture={(e) => {
-      if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f") { e.preventDefault(); e.stopPropagation(); shellRef.current?.find?.(); }
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") { e.preventDefault(); e.stopPropagation(); shellRef.current?.find?.(); }
       if (finding && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeFind(); }
     }}>
     {finding && <div role="search" aria-label="Find in terminal" className="flex flex-wrap items-center gap-2 rounded-md bg-card p-2 text-small text-foreground">
@@ -277,7 +287,7 @@ export function TerminalView({ id, cwd, active, focused = true, shell: program, 
 /** What a terminal runs: a shell program, and a command typed into it once. Empty fields mean the default shell. */
 export interface Profile { name?: string; shell?: string; startup?: string; folder?: string }
 interface Entry extends Profile { key: string }
-export interface PanelRequest { kind: "new" | "split"; n: number }
+export interface PanelRequest { kind: "new" | "split" | "next" | "previous"; n: number }
 
 const shellName = (path: string) => {
   const file = path.split(/[\\/]/).pop()?.toLowerCase() ?? "";
@@ -285,8 +295,10 @@ const shellName = (path: string) => {
 };
 
 /** The terminal panel: tabs, each holding one terminal or several side by side. adopt is a terminal moved here from the editor area. */
-export function TerminalPanel({ cwd, onClose, active = true, onAlert, actions, adopt, request, maximized, onMaximize, onToEditor, onDragged, onWindow, onSettings, onConfigureTasks, onError }: {
+export function TerminalPanel({ cwd, onClose, active = true, onAlert, actions, where, adopt, request, maximized, onMaximize, onToEditor, onDragged, onWindow, onSettings, onConfigureTasks, onError }: {
   cwd: string; onClose: () => void; active?: boolean; onAlert?: (alert: TerminalAlert) => void; actions?: React.ReactNode;
+  /** The line that names the folder and branch the current terminal works in. */
+  where?: (folder: string, open: (folder: string) => void) => React.ReactNode;
   adopt?: Entry[]; request?: PanelRequest; maximized: boolean; onMaximize: () => void;
   /** Moves a terminal to the editor area, or opens a new one when no entry is given. */
   onToEditor: (entry?: Entry) => void;
@@ -318,6 +330,10 @@ export function TerminalPanel({ cwd, onClose, active = true, onAlert, actions, a
     if (active && !groups.length) add();
     else if (asked === "new") add();
     else if (asked === "split") split();
+    else if (asked) {
+      const all = groups.flat(), at = all.findIndex((t) => t.key === current);
+      setCurrent(all[(at + (asked === "next" ? 1 : -1) + all.length) % all.length].key);
+    }
   }, [active, groups.length, request?.n]);
   const drop = (keys: string[]) => {
     const rest = groups.map((list) => list.filter((t) => !keys.includes(t.key))).filter((list) => list.length);
@@ -393,6 +409,7 @@ export function TerminalPanel({ cwd, onClose, active = true, onAlert, actions, a
             );
           })}
         </div>
+        {where?.(groups.flat().find((t) => t.key === current)?.folder ?? cwd, (folder) => add({ folder }))}
         <button aria-label="New terminal" title="New terminal (Ctrl+Shift+`)" onClick={() => add()} className={icon}><Plus className="size-3.5" /></button>
         <button aria-label="Terminal profiles and tasks" title="Terminal profiles and tasks" onClick={openProfiles} className={cn(icon, "-ml-1 px-0.5")}><ChevronDown className="size-3" /></button>
         <button aria-label="Split terminal" title="Split terminal (Ctrl+Shift+5)" onClick={() => split()} className={icon}><Columns2 className="size-3.5" /></button>
@@ -429,7 +446,9 @@ export function TerminalSurface({ id, cwd, active, shell, onAlert, onExit, start
   const [shown, setShown] = useState(active);
   useEffect(() => { if (active) setShown(true); }, [active]);
   if (!shown) return <div className="h-full min-h-0 flex-1" />;
-  return <div className="h-full min-h-0 flex-1"><TerminalView key={id} id={id} cwd={cwd} shell={shell} active={active} onAlert={onAlert} onExit={onExit} startup={startup} /></div>;
+  return <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+    <div className="min-h-0 flex-1"><TerminalView key={id} id={id} cwd={cwd} shell={shell} active={active} onAlert={onAlert} onExit={onExit} startup={startup} /></div>
+  </div>;
 }
 
 /** xterm options from the Terminal settings. */

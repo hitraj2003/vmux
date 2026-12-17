@@ -51,7 +51,9 @@ export function SettingsPage({ page: initial, agentsInfo, pending, onAgentAction
   };
 
   return (
-    <div className="@container flex min-h-0 flex-1 flex-col @2xl:flex-row">
+    // The container is a separate element because an element cannot match its own container query.
+    <div className="@container flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col @2xl:flex-row">
       <nav className="flex shrink-0 flex-col gap-1 border-b line p-3 @2xl:w-56 @2xl:border-r @2xl:border-b-0" aria-label="Settings pages">
         <label className="mb-2 flex items-center gap-2 rounded-md border line px-2">
           <Search className="size-4 text-muted-foreground" />
@@ -132,6 +134,7 @@ export function SettingsPage({ page: initial, agentsInfo, pending, onAgentAction
             )}
         </div>
       </div>
+    </div>
     </div>
   );
 }
@@ -235,7 +238,7 @@ function Keybindings() {
   const list = BINDINGS.filter((s) => `${bindingKeys(s.id).join(" ")} ${s.action} ${s.where}`.toLowerCase().includes(q.toLowerCase()));
   return (
     <section className="flex flex-col gap-2">
-      <p className="text-small text-muted-foreground">Select Record, then press the new shortcut. Escape cancels. Workspace commands require an open workspace. Terminals keep typing shortcuts.</p>
+      <p className="text-small text-muted-foreground">Select Record, then press the new shortcut. Escape cancels. Workspace commands require an open workspace. In a terminal, shortcuts with Ctrl+Shift or Ctrl+Alt work and other keys go to the program.</p>
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search shortcuts" aria-label="Search shortcuts"
         className="h-8 rounded-md border line bg-transparent px-2 text-small outline-none focus:border-ring" />
       <p role="status" className="text-small text-destructive">{message}</p>

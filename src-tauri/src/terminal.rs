@@ -2,13 +2,22 @@
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
+
+/// Output that keeps coming is sent to the page at most this often. The first bytes after a pause go at once, so typing
+/// shows without a wait.
+const OUTPUT_GAP: Duration = Duration::from_millis(8);
+/// Shells being ended in the background. Exit waits for them.
+static CLOSING: AtomicUsize = AtomicUsize::new(0);
 
 pub struct Term {
     window: String,
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    /// Keys go through a thread of their own: a program that does not read its input must not freeze the window.
+    input: mpsc::Sender<String>,
     killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
     pid: Option<u32>,
 }
@@ -96,37 +105,32 @@ pub fn term_open(app: AppHandle, window: tauri::Webview, state: State<Terminals>
     let mut child = pair.slave.spawn_command(command).map_err(|e| e.to_string())?;
     drop(pair.slave);
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+    let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+    let (input, keys) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for data in keys {
+            if writer.write_all(data.as_bytes()).and_then(|_| writer.flush()).is_err() { break; }
+        }
+    });
     let killer = child.clone_killer();
     let pid = child.process_id();
-    let replaced = state.0.lock().map_err(|e| e.to_string())?.insert(id, Term { window: window.label().to_string(), master: pair.master, writer, killer, pid });
+    let replaced = state.0.lock().map_err(|e| e.to_string())?.insert(id, Term { window: window.label().to_string(), master: pair.master, input, killer, pid });
     // Opening an id that is still open (a reloaded page counts from 1 again) must not orphan the old shell.
     if let Some(mut old) = replaced {
         old.kill();
     }
-    let output = app.clone();
-    let reading = std::thread::spawn(move || {
+    let (bytes, chunks) = mpsc::sync_channel::<Vec<u8>>(64);
+    std::thread::spawn(move || {
         let mut buffer = [0u8; 16 * 1024];
-        let mut pending: Vec<u8> = Vec::new();
         loop {
             match reader.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    pending.extend_from_slice(&buffer[..n]);
-                    // A character can be split between two reads: keep its first bytes for the next one.
-                    let end = match std::str::from_utf8(&pending) {
-                        Err(e) if e.error_len().is_none() => e.valid_up_to(),
-                        _ => pending.len(),
-                    };
-                    if end > 0 {
-                        let text = String::from_utf8_lossy(&pending[..end]).into_owned();
-                        pending.drain(..end);
-                        let _ = output.emit(&format!("term-{id}"), text);
-                    }
-                }
+                Ok(n) => if bytes.send(buffer[..n].to_vec()).is_err() { break },
             }
         }
     });
+    let output = app.clone();
+    let reading = std::thread::spawn(move || send_output(chunks, |text| { let _ = output.emit(&format!("term-{id}"), text); }));
     // A Windows pseudo-console stays open after its shell ends, so reading never stops by itself.
     // Wait for the shell, then close the console, which also flushes the last output.
     std::thread::spawn(move || {
@@ -142,11 +146,55 @@ pub fn term_open(app: AppHandle, window: tauri::Webview, state: State<Terminals>
     Ok(())
 }
 
+/// Joins chunks that arrive close together, so a busy program costs the page one event per gap instead of one per read.
+fn send_output(chunks: mpsc::Receiver<Vec<u8>>, mut send: impl FnMut(String)) {
+    let mut pending: Vec<u8> = Vec::new();
+    let mut last: Option<Instant> = None;
+    while let Ok(chunk) = chunks.recv() {
+        pending.extend(chunk);
+        if let Some(due) = last.map(|at| at + OUTPUT_GAP) {
+            while let Some(left) = due.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) {
+                match chunks.recv_timeout(left) {
+                    Ok(chunk) => pending.extend(chunk),
+                    Err(_) => break,
+                }
+            }
+        }
+        while let Ok(chunk) = chunks.try_recv() {
+            pending.extend(chunk);
+            if pending.len() > 256 * 1024 { break; }
+        }
+        // A character can be split between two reads: keep its first bytes for the next one.
+        let end = match std::str::from_utf8(&pending) {
+            Err(e) if e.error_len().is_none() => e.valid_up_to(),
+            _ => pending.len(),
+        };
+        if end > 0 {
+            let text = String::from_utf8_lossy(&pending[..end]).into_owned();
+            pending.drain(..end);
+            send(text);
+            last = Some(Instant::now());
+        }
+    }
+}
+
+#[test]
+fn output_is_joined_in_order_and_keeps_split_characters() {
+    let (tx, rx) = mpsc::sync_channel(64);
+    let text = "a\u{20ac}b".repeat(2000);
+    let expected = text.clone();
+    std::thread::spawn(move || for chunk in text.as_bytes().chunks(2) { tx.send(chunk.to_vec()).unwrap(); });
+    let mut events = Vec::new();
+    send_output(rx, |part| events.push(part));
+    assert_eq!(events.concat(), expected);
+    assert!(events.len() < 500, "{} events", events.len());
+}
+
 #[tauri::command]
 pub fn term_write(state: State<Terminals>, id: u32, data: String) -> Result<(), String> {
-    let mut terms = state.0.lock().map_err(|e| e.to_string())?;
-    let term = terms.get_mut(&id).ok_or("Terminal closed.")?;
-    term.writer.write_all(data.as_bytes()).and_then(|_| term.writer.flush()).map_err(|e| e.to_string())
+    let terms = state.0.lock().map_err(|e| e.to_string())?;
+    let term = terms.get(&id).ok_or("Terminal closed.")?;
+    term.input.send(data).map_err(|_| "Terminal closed.".to_string())
 }
 
 #[tauri::command]
@@ -159,8 +207,14 @@ pub fn term_resize(state: State<Terminals>, id: u32, cols: u16, rows: u16) -> Re
 #[tauri::command]
 pub fn term_close(state: State<Terminals>, id: u32) -> Result<(), String> {
     let term = state.0.lock().map_err(|e| e.to_string())?.remove(&id);
+    // Ending a shell's programs takes a moment; the window does not wait for it.
     if let Some(mut term) = term {
-        term.kill();
+        CLOSING.fetch_add(1, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            term.kill();
+            drop(term);
+            CLOSING.fetch_sub(1, Ordering::SeqCst);
+        });
     }
     Ok(())
 }
@@ -184,4 +238,6 @@ pub fn close_all(state: &Terminals) {
     for mut term in ended {
         term.kill();
     }
+    let limit = Instant::now() + Duration::from_secs(5);
+    while CLOSING.load(Ordering::SeqCst) > 0 && Instant::now() < limit { std::thread::sleep(Duration::from_millis(10)); }
 }

@@ -23,6 +23,8 @@ export async function openFileWindow(target: FileWindowTarget) {
   const win = new WebviewWindow(`file-${Date.now().toString(36)}`, {
     url, title: `${name} — Vmux`, width: 960, height: 720, minWidth: 480, minHeight: 320,
     decorations: false, transparent: true, dragDropEnabled: false,
+    // Tauri reads this one, but its types do not list it yet.
+    ...{ browserAcceleratorKeys: false },
   });
   await new Promise<void>((resolve, reject) => {
     win.once("tauri://created", () => resolve());

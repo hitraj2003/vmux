@@ -93,3 +93,15 @@ assert.equal(layout.loadSaved().length, 2);
 assert.equal(items.get("wmux.layouts"), originalLayouts);
 assert.equal(items.get("wmux.savedWorkspaces"), originalSaved);
 console.log("PASS unreadable storage preserved; failed writes retain original data and loaded workspaces");
+
+{
+  let w = layout.fixArea(layout.newWorkspace(alpha));
+  const split = w.root;
+  w = layout.fixArea({ ...w, root: layout.setSizes(w.root, split.id, [0.7, 0.3]) });
+  const tab = layout.findPane(w.root, w.area.pane).surfaces[0];
+  w = layout.fixArea(layout.closeSurface(w, w.area.pane, tab.id));
+  assert.equal(w.area, null);
+  w = layout.fixArea(layout.openArea(w, layout.newSurface.side("files"), false));
+  assert.ok(Math.abs(w.root.sizes[1] - 0.3) < 1e-9, JSON.stringify(w.root.sizes));
+  console.log("PASS work area closed for good opens again at the size the user set");
+}

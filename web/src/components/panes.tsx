@@ -1,6 +1,6 @@
 // Split panes with tabs, like cmux. Dividers drag to resize; the focused pane gets a ring,
 // a pane whose agent needs you gets an attention ring.
-import { Columns2, FileCode2, FileDiff, Globe, Maximize2, MessageSquare, Minimize2, PanelRight, Pin, Plus, Rows2, Settings, SquareTerminal, X } from "lucide-react";
+import { Columns2, FileCode2, FileDiff, Globe, Maximize2, MessageSquare, Minimize2, MoreHorizontal, PanelRight, Pin, Plus, Rows2, Settings, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { DropZone, Node, Pane, Surface } from "../layout";
 import { cn } from "../lib/utils";
@@ -14,6 +14,8 @@ export interface PaneHandlers {
   hidden: (paneId: string) => boolean;
   /** Pane id of the work area, with its own buttons. */
   area?: string;
+  /** Buttons for the tab that shows, before the pane's own. */
+  tools: (pane: Pane) => ReactNode;
   areaMenu: () => MenuItem[];
   onAreaClose: () => void;
   onZoom: (paneId: string) => void;
@@ -107,11 +109,18 @@ function PaneView({ pane, h }: { pane: Pane; h: PaneHandlers }) {
   const dragging = useDragging();
   useEffect(() => { if (!dragging) { setZone(null); setTabDrop(null); } }, [dragging]);
   const [tabDrop, setTabDrop] = useState<number | null>(null);
-  // Like Chrome: after a close click the tabs keep their width until the pointer leaves, so the next cross is under it.
-  const [held, setHeld] = useState<number | null>(null);
   const strip = useRef<HTMLDivElement>(null);
+  // The work area is a sidebar: Files, Search, Changes and History show one at a time under a title, and the side
+  // strip switches them. Anything else in it, such as a browser page, keeps its tab.
+  const sidebar = pane.id === h.area;
+  const view = sidebar ? pane.surfaces.find((s) => s.id === pane.active && s.kind === "side") : undefined;
   useEffect(() => {
-    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Scrolls the strip only: scrollIntoView can also move the panes around it.
+    const el = strip.current, tab = el?.querySelector('[aria-selected="true"]')?.closest<HTMLElement>("[data-tab]");
+    if (!el || !tab) return;
+    const view = el.getBoundingClientRect(), at = tab.getBoundingClientRect();
+    if (at.left < view.left) el.scrollLeft -= view.left - at.left;
+    else if (at.right > view.right) el.scrollLeft += at.right - view.right;
   }, [pane.active, pane.surfaces.length]);
   return (
     <section
@@ -134,21 +143,20 @@ function PaneView({ pane, h }: { pane: Pane; h: PaneHandlers }) {
           setTabDrop(null);
           h.onDropItem(item, pane.id, "center", index);
         }}>
+        {view && <h2 id={`tab-${view.id}`} onContextMenu={(e) => openMenu(e, h.menu(pane, view))} className="min-w-0 shrink-0 truncate px-2 text-small font-medium">{h.info(view).title}</h2>}
         <div ref={strip} className="tab-strip flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-          onMouseLeave={() => setHeld(null)}
           onWheel={(e) => { if (!e.ctrlKey && !e.deltaX) e.currentTarget.scrollLeft += e.deltaY; }}>
-          {pane.surfaces.map((s) => {
+          {pane.surfaces.filter((s) => !sidebar || s.kind !== "side").map((s) => {
             const info = h.info(s);
             const active = s.id === pane.active;
             return (
               <div key={s.id} data-tab={s.id} draggable title={info.title}
-                style={held ? { flex: `0 0 ${held}px` } : undefined}
                 onDragStart={(e) => startDrag(e, { pane: pane.id, surfaces: [s] })}
                 onDragEnd={() => { setTabDrop(null); setZone(null); }}
                 // Middle click closes the tab, like browsers and editors.
                 onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
                 onContextMenu={(e) => openMenu(e, h.menu(pane, s))}
-                onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); setHeld(e.currentTarget.offsetWidth); h.onClose(pane.id, s.id); } }}
+                onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); h.onClose(pane.id, s.id); } }}
                 onDragOver={(e) => {
                   if (!isTab(e)) return;
                   e.preventDefault(); e.stopPropagation();
@@ -174,11 +182,7 @@ function PaneView({ pane, h }: { pane: Pane; h: PaneHandlers }) {
                 {!!info.badge && <span className="shrink-0 rounded-sm bg-primary px-1 text-tiny text-primary-foreground">{info.badge > 99 ? "99+" : info.badge}</span>}
                 {info.dirty && <span role="img" aria-label="Unsaved changes" title="Unsaved changes" className="size-2 shrink-0 rounded-full bg-foreground" />}
                 <button aria-label={`${s.pinned ? "Unpin" : "Close"} ${info.title}`} title={s.pinned ? "Unpin" : undefined}
-                  onClick={(e) => {
-                    if (s.pinned) { h.onPin(pane.id, s.id); return; }
-                    setHeld(e.currentTarget.closest<HTMLElement>('[data-tab]')?.offsetWidth ?? null);
-                    h.onClose(pane.id, s.id);
-                  }}
+                  onClick={() => (s.pinned ? h.onPin(pane.id, s.id) : h.onClose(pane.id, s.id))}
                   className="interactive shrink-0 rounded-sm p-0.5 hover:bg-muted">
                   {s.pinned ? <Pin className="size-3" /> : <X className="size-3" />}
                 </button>
@@ -186,8 +190,9 @@ function PaneView({ pane, h }: { pane: Pane; h: PaneHandlers }) {
             );
           })}
         </div>
+        {h.tools(pane)}
         {pane.id === h.area ? <>
-          <button title="Open a view" aria-label="Open a view" onClick={(e) => openMenu(e, h.areaMenu())} className={TOOL}><Plus className="size-3.5" /></button>
+          <button title="Open a view" aria-label="Open a view" onClick={(e) => openMenu(e, h.areaMenu())} className={TOOL}><MoreHorizontal className="size-3.5" /></button>
           <button title={h.zoomed === pane.id ? "Restore size" : "Maximize"} aria-label={h.zoomed === pane.id ? "Restore work area size" : "Maximize work area"} onClick={() => h.onZoom(pane.id)} className={TOOL}>
             {h.zoomed === pane.id ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}</button>
           <button title="Close work area (Ctrl+Alt+B)" aria-label="Close work area" onClick={h.onAreaClose} className={TOOL}><X className="size-3.5" /></button>

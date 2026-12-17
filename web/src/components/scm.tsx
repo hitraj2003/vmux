@@ -14,6 +14,7 @@ import {
 import { commitFiles } from "./file-git";
 import { cn } from "../lib/utils";
 import { openMenu, useFileMenu } from "./context-menu";
+import { Floating } from "./floating";
 import { Button, small } from "../ui";
 
 export interface GitHandle { status: GitStatus | null; error?: string; loading?: boolean; refresh: () => void }
@@ -47,28 +48,30 @@ function useRunner(git: GitHandle) {
 }
 
 /** Small menu anchored to a button. */
-function Menu({ label, trigger, items, align = "end" }: {
+export function Menu({ label, trigger, items, align = "end", className }: {
+  className?: string;
   label: string; trigger: ReactNode; align?: "start" | "end";
   items: ({ label: string; hint?: string; danger?: boolean; disabled?: boolean; run: () => void } | "-")[];
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const dismiss = () => { setOpen(false); triggerRef.current?.focus(); };
   const prefix = useRef({ text: "", time: 0 });
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) dismiss(); };
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node) && !panel.current?.contains(e.target as Node)) dismiss(); };
     const key = (e: KeyboardEvent) => { if (e.key === "Tab") dismiss(); if (e.key === "Escape") { e.preventDefault(); dismiss(); } };
-    const frame = requestAnimationFrame(() => ref.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus());
+    const frame = requestAnimationFrame(() => panel.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus());
     window.addEventListener("mousedown", close); window.addEventListener("keydown", key);
     return () => { cancelAnimationFrame(frame); window.removeEventListener("mousedown", close); window.removeEventListener("keydown", key); };
   }, [open]);
   return (
     <div ref={ref} className="relative">
       <button ref={triggerRef} aria-haspopup="menu" aria-label={label} title={label} aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        className="interactive flex h-8 items-center rounded-md px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground">{trigger}</button>
-      <AnimatePresence>
+        className={cn("interactive flex h-8 items-center rounded-md px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground", className)}>{trigger}</button>
+      <Floating open={open} anchor={triggerRef} panel={panel} align={align}><AnimatePresence>
         {open && (
           <motion.ul role="menu" onKeyDown={(e) => {
             const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
@@ -86,19 +89,19 @@ function Menu({ label, trigger, items, align = "end" }: {
             }
             if (next >= 0) { e.preventDefault(); buttons[next].focus(); }
           }} initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={small}
-            className={cn("border line bg-popover absolute top-full z-30 mt-1 w-60 rounded-lg p-1 shadow-lg", align === "end" ? "right-0 origin-top-right" : "left-0 origin-top-left")}>
+            className={"surface-raised min-h-0 w-60 overflow-auto rounded-lg p-1"}>
             {items.map((item, i) => item === "-" ? <li key={i} className="my-1 border-t line" /> : (
-              <li key={item.label}>
-                <button role="menuitem" disabled={item.disabled} tabIndex={-1} onClick={() => { dismiss(); item.run(); }}
+              <li key={i}>
+                <button role="menuitem" title={item.hint} disabled={item.disabled} tabIndex={-1} onClick={() => { dismiss(); item.run(); }}
                   className={cn("interactive flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-small hover:bg-accent disabled:opacity-50", item.danger && "text-destructive")}>
-                  <span className="flex-1">{item.label}</span>
-                  {item.hint && <span className="text-tiny text-muted-foreground">{item.hint}</span>}
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {item.hint && <span className="max-w-1/2 truncate text-tiny text-muted-foreground">{item.hint}</span>}
                 </button>
               </li>
             ))}
           </motion.ul>
         )}
-      </AnimatePresence>
+      </AnimatePresence></Floating>
     </div>
   );
 }
@@ -112,17 +115,18 @@ export function BranchPicker({ folder, branch, onChanged, compact }: { folder: s
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!open) return;
     setQuery(""); setError(""); setActive(0);
     gitBranches(folder).then(setBranches).catch((e) => setError(String(e)));
     requestAnimationFrame(() => input.current?.focus());
-    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node) && !panel.current?.contains(e.target as Node)) setOpen(false); };
     window.addEventListener("mousedown", close);
     return () => window.removeEventListener("mousedown", close);
   }, [open, folder]);
-  useEffect(() => { ref.current?.querySelector(`#branch-option-${active}`)?.scrollIntoView({ block: "nearest" }); }, [active, query]);
+  useEffect(() => { panel.current?.querySelector(`#branch-option-${active}`)?.scrollIntoView({ block: "nearest" }); }, [active, query]);
   const q = query.trim();
   const list = branches.filter((b) => b.name.toLowerCase().includes(q.toLowerCase())).sort((a, b) => Number(a.remote) - Number(b.remote));
   const valid = /^[\w./-]+$/.test(q) && !q.endsWith("/") && !branches.some((b) => b.name === q);
@@ -139,10 +143,10 @@ export function BranchPicker({ folder, branch, onChanged, compact }: { folder: s
         className={cn("interactive flex max-w-60 items-center gap-2 rounded-md px-2 py-1 text-small hover:bg-accent hover:text-foreground", compact ? "text-muted-foreground" : "")}>
         <GitBranch className="size-4 shrink-0" /><span className="truncate">{branch || "No branch"}</span><ChevronDown className="size-3 shrink-0" />
       </button>
-      <AnimatePresence>
+      <Floating open={open} anchor={ref} panel={panel}><AnimatePresence>
         {open && (
           <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.1 } }} transition={small}
-            className="border line bg-popover absolute left-0 top-full z-40 mt-1 flex w-80 flex-col rounded-lg p-1 shadow-lg">
+            className="surface-raised flex min-h-0 w-80 flex-col rounded-lg p-1">
             <label className="flex items-center gap-2 border-b line px-2 pb-1">
               <Search className="size-4 text-muted-foreground" />
               <input aria-label="Filter branches" role="combobox" aria-expanded={open} aria-controls="branch-options" aria-activedescendant={`branch-option-${active}`} ref={input} value={query} onChange={(e) => { setQuery(e.target.value); setActive(0); }} placeholder="Branch name, or a new one to create"
@@ -153,7 +157,7 @@ export function BranchPicker({ folder, branch, onChanged, compact }: { folder: s
                 }}
                 className="h-8 min-w-0 flex-1 bg-transparent text-small outline-none placeholder:text-muted-foreground" />
             </label>
-            <ul id="branch-options" role="listbox" aria-label="Branches" className="max-h-80 overflow-auto py-1">
+            <ul id="branch-options" role="listbox" aria-label="Branches" className="max-h-80 min-h-0 overflow-auto py-1">
               {[false, true].map((remote) => {
                 const group = list.filter((b) => b.remote === remote);
                 if (!group.length) return null;
@@ -181,7 +185,7 @@ export function BranchPicker({ folder, branch, onChanged, compact }: { folder: s
             {error && <p className="border-t line px-2 py-1.5 text-tiny text-destructive">{error}</p>}
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence></Floating>
     </div>
   );
 }
@@ -196,7 +200,8 @@ export function SourceControl({ git, folder, onOpenDiff, onOpenFile, onGenerate 
   const staged = useMemo(() => changes.filter(isStaged), [changes]);
   const conflicts = changes.filter(isConflict);
   const unstaged = useMemo(() => changes.filter(isUnstaged), [changes]);
-  const feedback = <div role="status" className="px-4 py-2 text-small">{git.error ? <><p className="text-destructive">{git.error}</p>{status && <p className="text-muted-foreground">Showing last successful status.</p>}<Button disabled={git.loading} onClick={git.refresh}>Retry</Button></> : git.loading ? <span className="text-muted-foreground">Reading changes...</span> : null}</div>;
+  // Only errors take a row: a background read must not move the page.
+  const feedback = git.error ? <div role="status" className="px-4 py-2 text-small"><p className="text-destructive">{git.error}</p>{status && <p className="text-muted-foreground">Showing last successful status.</p>}<Button disabled={git.loading} onClick={git.refresh}>Retry</Button></div> : null;
   if (!status && git.error) return feedback;
   if (!status) return <p className="p-4 text-small text-muted-foreground">Reading changes…</p>;
   if (!status.repo) return <>{feedback}<p className="p-4 text-small text-muted-foreground">This folder is not a git repository.</p></>;
@@ -354,7 +359,7 @@ function Group({ title, list, staged, folder, run, onOpenDiff, onOpenFile, onDis
 }
 
 /** Commit history for the open folder; a commit expands to the files it changed. */
-export function History({ folder, refreshKey, onOpenCommitDiff }: { folder: string; refreshKey: unknown; onOpenCommitDiff?: (path: string, revision: RevisionDiff) => void }) {
+export function History({ folder, refreshKey, onOpenCommitDiff }: { folder: string; refreshKey: unknown; onOpenCommitDiff: (path: string, revision: RevisionDiff) => void }) {
   const [commits, setCommits] = useState<CommitInfo[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [files, setFiles] = useState<Record<string, { text?: string; error?: string }>>({});
@@ -430,8 +435,7 @@ export function History({ folder, refreshKey, onOpenCommitDiff }: { folder: stri
                     <span className={cn("w-3 font-semibold", LETTER_COLOR[code[0]] ?? "text-muted-foreground")}>{code[0]}</span>
                     <button title={`Open ${path} at ${c.short}`} className="interactive truncate rounded-sm text-left text-primary focus-visible:outline-ring" onClick={() => {
                       const revision: RevisionDiff = { before: c.parents?.[0] ?? null, after: c.hash, beforePath };
-                      if (onOpenCommitDiff) onOpenCommitDiff(path, revision);
-                      else void import("../file-window").then(({ openFileWindow }) => openFileWindow({ folder, path, kind: "diff", revision })).catch((e) => setError(String(e)));
+                      onOpenCommitDiff(path, revision);
                     }}>{path}</button>
                   </li>
                 );

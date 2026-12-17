@@ -100,15 +100,18 @@ export function DiffViewer({ folder, path, staged, revision, onClose }: { folder
   const stagingLock = useRef(false);
   const relative = path.replaceAll("\\", "/").replace(new RegExp(`^${folder.replaceAll("\\", "/").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`, "i"), "");
 
+  // Another file or revision starts empty. Reading the same one again keeps the page, its scroll and open folds.
+  useEffect(() => { setTexts(null); setError(""); setOpenFolds(new Set()); setActiveHunk(-1); }, [folder, path, staged, revision?.before, revision?.after, revision?.beforePath]);
   useEffect(() => {
     let live = true, request = 0;
-    let pending = false;
-    setTexts(null); setError(""); setOpenFolds(new Set()); setActiveHunk(-1);
+    let pending = false, first = true;
     const refresh = async () => {
       if (pending) return;
       pending = true;
       const id = ++request;
-      setUpdating(true);
+      // The quiet check every few seconds does not block staging or touch the page.
+      if (first) setUpdating(true);
+      first = false;
       const absolute = /^[a-zA-Z]:|^[\\/]/.test(path) ? path : `${folder}\\${path}`;
       try {
         const [before, after, nextPatch] = await Promise.all([
@@ -200,7 +203,7 @@ export function DiffViewer({ folder, path, staged, revision, onClose }: { folder
         <button aria-label="Close" onClick={onClose} className="interactive rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"><X className="size-4" /></button>
       </header>
 
-      <p role="status" className="px-4 text-tiny text-muted-foreground">{updating ? "Updating..." : activeHunk >= 0 ? `Change ${activeHunk + 1} of ${hunks.length}` : ""}{narrow && mode === "split" ? " Inline shown in narrow pane." : ""}</p>
+      <p role="status" className="min-h-4 px-4 text-tiny text-muted-foreground">{activeHunk >= 0 ? `Change ${activeHunk + 1} of ${hunks.length}` : ""}{narrow && mode === "split" ? " Inline shown in narrow pane." : ""}</p>
       {error ? <div role="alert" className="bg-destructive-bg p-4 text-small text-destructive"><p>{error}</p><button className="interactive rounded-md p-1 text-foreground" onClick={() => retry((n) => n + 1)}>Retry</button></div> : !texts ? <p className="p-4 text-small text-muted-foreground">Reading changes…</p> : empty ? <p className="p-4 text-small text-muted-foreground">No text changes.</p> : (
         <div className="relative flex min-h-0 flex-1">
           {layout === "split" && (

@@ -1,12 +1,11 @@
 // Views of the work area: files with their tree, and text search.
-import { CaseSensitive, ChevronDown, ChevronRight, FolderPlus, X, PanelRightClose, PanelRightOpen, Regex, WholeWord } from "lucide-react";
+import { CaseSensitive, ChevronDown, ChevronRight, FolderPlus, X, Regex, WholeWord } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { GitStatus } from "../api";
 import { send } from "../engine";
 import { cn } from "../lib/utils";
 import { fullPath, isDirty, useDirtyFiles } from "./file-state";
 import { FileIcon, FileTree, type RevealTarget } from "./side-panel";
-import { FileViewer, type ViewerKind } from "./viewers";
 import { folderName } from "./home";
 
 const tool = "interactive rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground";
@@ -43,68 +42,23 @@ function OpenEditors({ folder, editors }: { folder: string; editors: OpenEditor[
   );
 }
 
-/** An open file, or none yet, with the file tree on its right. */
-export function FilesView({ editors, folder, folders, name, path, viewer, reveal, statuses, onAddFolder, onRemoveFolder, onOpen, onClose }: {
-  editors: OpenEditor[]; folder: string; folders: string[]; name: string; path?: string; viewer?: ViewerKind; reveal?: RevealTarget; statuses: Record<string, GitStatus | null>;
-  onAddFolder: () => void; onRemoveFolder: (folder: string) => void; onOpen: (path: string, keep?: boolean) => void; onClose: () => void;
+/** The file tree on its own. Files open beside it, not in it. */
+export function FilesView({ editors, folder, folders, name, current, reveal, statuses, onAddFolder, onRemoveFolder, onOpen }: {
+  editors: OpenEditor[]; folder: string; folders: string[]; name: string; current?: string; reveal?: RevealTarget; statuses: Record<string, GitStatus | null>;
+  onAddFolder: () => void; onRemoveFolder: (folder: string) => void; onOpen: (path: string, keep?: boolean) => void;
 }) {
-  const [tree, setTree] = useState(() => localStorage.getItem("wmux.tree") !== "0");
-  const [width, setWidth] = useState(() => Number(localStorage.getItem("wmux.treeWidth")) || 220);
-  useEffect(() => localStorage.setItem("wmux.tree", tree ? "1" : "0"), [tree]);
-  useEffect(() => localStorage.setItem("wmux.treeWidth", String(width)), [width]);
-  useEffect(() => { if (reveal) setTree(true); }, [reveal]);
-  const container = useRef<HTMLDivElement>(null);
-  const [bounds, setBounds] = useState({ min: 0, max: 0 });
-  useEffect(() => {
-    const el = container.current;
-    if (!el) return;
-    const measure = () => {
-      const css = getComputedStyle(el);
-      const token = (name: string) => parseFloat(css.getPropertyValue(name));
-      const min = token("--space-64") * 2 + token("--space-12");
-      const max = Math.max(min, Math.min(el.clientWidth * 0.7, el.clientWidth - token("--space-40") * 3));
-      setBounds({ min, max });
-      setWidth((w) => Math.min(max, Math.max(min, w)));
-    };
-    const observer = new ResizeObserver(measure); observer.observe(el); measure();
-    return () => observer.disconnect();
-  }, []);
-  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
-    const from = e.clientX, start = width;
-    const move = (ev: PointerEvent) => setWidth(Math.min(bounds.max, Math.max(bounds.min, start + from - ev.clientX)));
-    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); document.body.classList.remove("resizing"); };
-    document.body.classList.add("resizing");
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
-  };
   return (
-    <div ref={container} className="flex min-h-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {path ? <FileViewer key={`${path}|${viewer ?? ""}`} folder={folder} path={path} viewer={viewer} onClose={onClose} />
-          : <p className="m-auto p-4 text-center text-small text-muted-foreground">Pick a file in the tree, or press Ctrl+E.</p>}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <OpenEditors folder={folder} editors={editors} />
+      <div className="flex items-center gap-1 border-b line py-1 pr-1 pl-3">
+        <span className="min-w-0 flex-1 truncate text-small font-medium">{name}</span>
+        <button aria-label="Add folder to workspace" title="Add folder to workspace" onClick={onAddFolder} className={tool}><FolderPlus className="size-4" /></button>
       </div>
-      {tree && <div role="separator" aria-orientation="vertical" aria-label="Resize file tree" tabIndex={0} aria-valuemin={Math.round(bounds.min)} aria-valuemax={Math.round(bounds.max)} aria-valuenow={Math.round(width)} onKeyDown={(e) => {
-        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-        e.preventDefault();
-        const step = parseFloat(getComputedStyle(e.currentTarget).getPropertyValue("--space-16"));
-        setWidth((w) => e.key === "Home" ? bounds.min : e.key === "End" ? bounds.max : Math.min(bounds.max, Math.max(bounds.min, w + (e.key === "ArrowLeft" ? step : -step))));
-      }} onPointerDown={drag} className="pane-divider shrink-0 border-l line" />}
-      {/* Hidden, not removed: open folders stay open. */}
-      <div className={cn("min-h-0 shrink-0 flex-col", tree ? "flex" : "hidden")} style={{ width, maxWidth: "70%" }}>
-        <OpenEditors folder={folder} editors={editors} />
-        <div className="flex items-center gap-1 border-b line py-1 pr-1 pl-3">
-          <span className="min-w-0 flex-1 truncate text-small font-medium">{name}</span>
-          <button aria-label="Add folder to workspace" title="Add folder to workspace" onClick={onAddFolder} className={tool}><FolderPlus className="size-4" /></button>
-          <button aria-label="Hide file tree" title="Hide file tree" onClick={() => setTree(false)} className={tool}><PanelRightClose className="size-4" /></button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto">
-          {folders.map((root) => <FileTree key={root} folder={root} current={path ? fullPath(path, folder) : undefined} reveal={reveal} status={statuses[root] ?? null}
-            onRemove={folders.length > 1 ? () => onRemoveFolder(root) : undefined}
-            onOpenFile={(file, keep) => onOpen(fullPath(file, root), keep)} />)}
-        </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        {folders.map((root) => <FileTree key={root} folder={root} current={current} reveal={reveal} status={statuses[root] ?? null}
+          onRemove={folders.length > 1 ? () => onRemoveFolder(root) : undefined}
+          onOpenFile={(file, keep) => onOpen(fullPath(file, root), keep)} />)}
       </div>
-      {!tree && <div className="shrink-0 border-l line p-1"><button aria-label="Show file tree" title="Show file tree" onClick={() => setTree(true)} className={tool}><PanelRightOpen className="size-4" /></button></div>}
     </div>
   );
 }

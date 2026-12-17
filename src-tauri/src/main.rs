@@ -9,6 +9,9 @@ mod browser;
 #[cfg(windows)]
 mod brave;
 mod memory;
+mod recent;
+#[cfg(windows)]
+mod shortcuts;
 mod terminal;
 mod workspace;
 
@@ -76,12 +79,12 @@ fn allow_ctrl_c() {}
 
 fn commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
-            engine_send, launch_folder, set_window_material,
+            engine_send, launch_folder, recent::editor_projects, set_window_material,
             workspace::list_dir, workspace::list_files, workspace::read_text, workspace::read_image, workspace::write_text, workspace::settings_read, workspace::settings_write, workspace::settings_path, workspace::create_folder,
             workspace::reveal, workspace::open_external, workspace::create_file, terminal::shell_profiles, workspace::git_status, workspace::git_diff, workspace::git_show, workspace::git_branches, workspace::git_switch, workspace::git_sync, workspace::git_discard, workspace::git_stash, workspace::git_log, workspace::git_commit_files, workspace::git_undo_commit, workspace::git_stage,
             workspace::git_commit, workspace::git_staged_diff,
             terminal::term_open, terminal::term_write, terminal::term_resize, terminal::term_close,
-            browser::browser_open, browser::browser_bounds, browser::browser_go, browser::browser_close, browser::browser_cdp,
+            browser::browser_open, browser::browser_bounds, browser::browser_go, browser::browser_close, browser::browser_cdp, browser::browser_keys,
     ]
 }
 
@@ -118,6 +121,11 @@ fn main() {
         .setup(|app| {
             let handle = app.handle().clone();
             *app.state::<Engine>().commands.lock().unwrap() = Some(start_engine(&handle));
+            // Built here and not from the config, because the config check of older Tauri command lines
+            // refuses this option: the browser's own shortcuts (find, print, reload) stay off.
+            tauri::WebviewWindowBuilder::from_config(&handle, &app.config().app.windows[0])?
+                .browser_accelerator_keys(false)
+                .build()?;
             Ok(())
         })
         .on_page_load(|webview, payload| {

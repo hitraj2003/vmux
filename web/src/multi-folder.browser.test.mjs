@@ -101,7 +101,7 @@ try {
   await cdp("Page.addScriptToEvaluateOnNewDocument", {source: mock});
   await cdp("Emulation.setDeviceMetricsOverride", {width:1600,height:1000,deviceScaleFactor:1,mobile:false});
   await cdp("Page.navigate", {url: server.resolvedUrls.local[0]});
-  await wait(`!!document.querySelector('[aria-label="Home"]')`, "Home startup");
+  await wait(`!!document.querySelector('div[aria-label="Home"]')`, "Home startup");
   await evaluate(`document.querySelector('[aria-label="Recent workspaces"] li button').click()`);
   await wait(`!!document.querySelector('[aria-label="Add folder to workspace"]')`, "legacy workspace renders");
   let layout = await storage();
@@ -148,7 +148,31 @@ try {
   await wait(`document.querySelectorAll('section[aria-label^="Source control in "]').length === 2`, "two repositories");
   assert.match(await evaluate('document.body.innerText'), /main-alpha/);
   assert.match(await evaluate('document.body.innerText'), /main-beta/);
-  await evaluate(`document.querySelector('section[aria-label="Source control in Beta"] button[title="Switch branch"]').click()`);
+  // Several background reads: nothing in the Changes view may be added, removed or moved.
+  const reads = `__mock.calls.filter(c=>c.command==='git_status').length`, readsBefore = await evaluate(reads);
+  await evaluate(`(() => { const view=document.querySelector('section[aria-label="Source control in Beta"]').parentElement; window.__moved=0;
+    new MutationObserver(list=>{window.__moved+=list.length}).observe(view,{childList:true,subtree:true,characterData:true}); })()`);
+  await wait(`${reads}>=${readsBefore + 4}`, "background git reads");
+  await new Promise(accept => setTimeout(accept, 300));
+  assert.equal(await evaluate(`window.__moved`), 0);
+  console.log("PASS background git reads leave the Changes view still");
+  const branchButton = 'section[aria-label="Source control in Beta"] button[title="Switch branch"]';
+  const branchInput = 'input[aria-label="Filter branches"]';
+  const menuFits = `(() => { const r=document.querySelector('${branchInput}').closest('.surface-raised').getBoundingClientRect();
+    const x=r.left+r.width/2; const shown=y=>!!document.elementFromPoint(x,y)?.closest('.surface-raised');
+    return r.top>=0&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth&&r.height>60&&shown(r.top+4)&&shown(r.bottom-4); })()`;
+  for (const height of [1000, 420, 300]) {
+    await cdp("Emulation.setDeviceMetricsOverride", {width:1600,height,deviceScaleFactor:1,mobile:false});
+    await evaluate(`document.querySelector('${branchButton}').scrollIntoView({block:'end'})`);
+    await click(branchButton);
+    await wait(`document.querySelector('${branchInput}') && document.querySelector('#branch-option-0')`, "branch picker");
+    await wait(menuFits, `branch menu fits a ${height} px window`);
+    await click(branchButton);
+    await wait(`!document.querySelector('${branchInput}')`, "branch picker closes");
+  }
+  await cdp("Emulation.setDeviceMetricsOverride", {width:1600,height:1000,deviceScaleFactor:1,mobile:false});
+  console.log("PASS branch menu stays inside the window at every height");
+  await click(branchButton);
   await wait(`document.querySelector('input[placeholder^="Branch name"]')`, "branch picker");
   await evaluate(`Array.from(document.querySelectorAll('button')).find(e => e.textContent.trim()==='feature').click()`);
   await wait(`__mock.calls.some(c=>c.command==='git_switch' && c.args.root===${JSON.stringify(beta)})`, "repo-specific branch selection");
@@ -163,15 +187,104 @@ try {
   await key('j', 2, 'KeyJ');
   await wait(`__mock.calls.some(c=>c.command==='term_open')`, "terminal starts");
   assert.equal(await evaluate(`__mock.calls.find(c=>c.command==='term_open').args.cwd`), beta);
-  await click('button[aria-label="Terminal folder: Beta"]');
-  await evaluate(`Array.from(document.querySelectorAll('[role="option"]')).find(e=>e.textContent.includes('Alpha')).click()`);
-  await click('button[aria-label="New terminal"]');
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Terminal location"]')`), false);
+  await evaluate(`[...document.querySelectorAll('button[aria-label^="Project and branch: "]')].find(e=>e.offsetParent).click()`);
+  await wait(`document.querySelector('[aria-label="Terminal location"]')`, "project and branch panel");
+  await evaluate(`[...document.querySelectorAll('[aria-label="Terminal location"] button')].find(e=>e.offsetParent&&e.textContent.includes('Beta')).click()`);
+  await wait(`[...document.querySelectorAll('[role="menuitem"]')].some(e=>e.textContent.includes('Alpha'))`, "project menu");
+  await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find(e=>e.textContent.includes('Alpha')).click()`);
   await wait(`__mock.calls.filter(c=>c.command==='term_open').length===2`, "second terminal");
   assert.equal(await evaluate(`__mock.calls.filter(c=>c.command==='term_open')[1].args.cwd`), alpha);
+  await wait(`!document.querySelector('[aria-label="Terminal location"]')`, "panel closes after a choice");
+  await evaluate(`[...document.querySelectorAll('button[aria-label^="Project and branch: "]')].find(e=>e.offsetParent).click()`);
+  await wait(`document.querySelector('[aria-label="Terminal location"]')`, "project and branch panel");
+  const places = `[...document.querySelectorAll('[aria-label="Terminal location"]')].filter(e=>e.offsetParent).map(e=>e.textContent)`;
+  await wait(`(${places})[0]==='Alphamain-alpha'`, "terminal shows its folder and branch");
+  await evaluate(`[...document.querySelectorAll('button')].find(e=>e.textContent.startsWith('1: ')).click()`);
+  await wait(`/^Beta(main-beta|feature)$/.test((${places})[0])`, "the other terminal shows its own branch");
+  await key('Escape', 0, 'Escape');
+  await wait(`!document.querySelector('[aria-label="Terminal location"]')`, "Escape closes the panel");
+  console.log("PASS each terminal shows the folder and branch it started in");
   console.log("PASS task folder chip persists; terminal chip chooses each new shell root");
 
   await key('e', 2 | 8, 'KeyE');
   await wait(`document.querySelector(${JSON.stringify(betaTree + " > button")})`, "file roots visible");
+  assert.equal(await evaluate(`[...document.querySelectorAll('[data-pane] h2')].some(e=>e.offsetParent&&e.textContent==='Files')`), true);
+  assert.equal(await evaluate(`[...document.querySelectorAll('[role="tab"]')].some(e=>e.textContent==='Files')`), false);
+  console.log("PASS the work area is a sidebar with a title, not tabs");
+  // Sizes the user sets: terminal panel and work area.
+  const bars = { dock: '[role="separator"][aria-orientation="horizontal"]', area: '[role="separator"][aria-label="Resize adjacent panes"][aria-orientation="vertical"]' };
+  const visible = selector => `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.offsetParent)`;
+  const sizes = () => evaluate(`(() => { const size=(e,axis)=>e&&Math.round(e.getBoundingClientRect()[axis]);
+    return {dock:size(${visible(bars.dock)}?.nextElementSibling,'height'), area:size(${visible(bars.area)}?.nextElementSibling,'width')}; })()`);
+  const settled = () => new Promise(accept => setTimeout(accept, 500));
+  await wait(`!!${visible(bars.area)}`, "work area visible"); await settled();
+  const start = await sizes();
+  for (const [bar, name] of [[bars.dock, "ArrowUp"], [bars.dock, "ArrowUp"], [bars.area, "ArrowLeft"], [bars.area, "ArrowLeft"]])
+    await evaluate(`${visible(bar)}.dispatchEvent(new KeyboardEvent('keydown',{key:'${name}',shiftKey:true,bubbles:true,cancelable:true}))`);
+  await settled();
+  const chosen = await sizes();
+  for (const part of ["dock", "area"]) assert.ok(chosen[part] > start[part], `${part} resized: ${JSON.stringify({start, chosen})}`);
+  const backHome = () => evaluate(`document.querySelector('button[aria-label="Home"], button[title^="Home"]').click()`);
+  await backHome();
+  await wait(`!!document.querySelector('div[aria-label="Home"]')`, "Home again"); await settled();
+  await evaluate(`[...document.querySelectorAll('[aria-label="Recent workspaces"] li button')].find(e=>e.textContent.includes('Two roots')).click()`);
+  await wait(visible(bars.area) + ' !== undefined', "workspace again"); await settled();
+  assert.deepEqual(await sizes(), chosen, "sizes after switching pages");
+  await key('j', 2, 'KeyJ'); await wait(`!${visible(bars.dock)}`, "terminal panel closed");
+  await key('j', 2, 'KeyJ'); await wait(`!!${visible(bars.dock)}`, "terminal panel open"); await settled();
+  assert.deepEqual(await sizes(), chosen, "sizes after closing and opening the terminal panel");
+  await cdp("Page.reload"); await settled();
+  await wait(`!!document.querySelector('[aria-label="Recent workspaces"] li button') || !!${visible(bars.area)}`, "after restart");
+  if (!await evaluate(`!!${visible(bars.area)}`)) await evaluate(`[...document.querySelectorAll('[aria-label="Recent workspaces"] li button')].find(e=>e.textContent.includes('Two roots')).click()`);
+  await wait(`!!${visible(bars.area)}&&!!${visible(bars.dock)}`, "workspace after restart"); await settled();
+  assert.deepEqual(await sizes(), chosen, "sizes after a restart");
+  console.log("PASS terminal and work area keep their sizes after switching, reopening and restarting");
+  // Right-click pastes once, even when the clipboard answers late and the button was pressed again meanwhile.
+  await evaluate(`navigator.clipboard.readText = () => new Promise(done => setTimeout(() => done("pasted-text"), 300))`);
+  const pastes = `__mock.calls.filter(c=>c.command==='term_write'&&c.args.data.includes('pasted-text')).length`;
+  const rightClick = `[...document.querySelectorAll('.terminal-host > div')].find(e=>e.offsetParent).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))`;
+  await evaluate(`[${rightClick},${rightClick},${rightClick}]`);
+  await wait(`${pastes}>0`, "paste"); await settled();
+  assert.equal(await evaluate(pastes), 1);
+  await evaluate(rightClick); await settled();
+  assert.equal(await evaluate(pastes), 2);
+  console.log("PASS right-click pastes exactly once");
+
+  // A file picked in the tree opens beside it; the tree keeps its place and its width.
+  const saved1 = async () => (await storage()).workspaces[0];
+  const list = node => node.type === "pane" ? [node] : node.children.flatMap(list);
+  await key('e', 2 | 8, 'KeyE');
+  await wait(`[...document.querySelectorAll(${JSON.stringify(betaTree)}+' *')].some(e=>e.offsetParent&&e.childElementCount===0&&e.textContent==='note.md')`, "file in tree");
+  const beforeOpen = await sizes();
+  await evaluate(`[...document.querySelectorAll(${JSON.stringify(betaTree)}+' *')].find(e=>e.offsetParent&&e.childElementCount===0&&e.textContent==='note.md').click()`);
+  await settled(); await settled();
+  let ws = await saved1(), fileAt = list(ws.root).find(p => p.surfaces.some(s => s.kind === "file" && s.tree));
+  assert.ok(fileAt && fileAt.id !== ws.area.pane, "file opened outside the work area");
+  assert.ok(await evaluate(`!!document.querySelector(${JSON.stringify(betaTree)})?.offsetParent`), "tree still shown");
+  assert.deepEqual(await sizes(), beforeOpen);
+  console.log("PASS a file opens beside the file list, which stays as it was");
+
+  const activeOf = async () => list((await saved1()).root).find(p => p.id === fileAt.id).active;
+  const first = await activeOf();
+  await evaluate(`document.activeElement?.blur()`);
+  await key('Tab', 2, 'Tab'); await settled();
+  assert.notEqual(await activeOf(), first, "Ctrl+Tab");
+  await key('Tab', 2 | 8, 'Tab'); await settled();
+  assert.equal(await activeOf(), first, "Ctrl+Shift+Tab");
+  console.log("PASS Ctrl+Tab and Ctrl+Shift+Tab change tabs");
+
+  // Glass reaches the panes, not only their borders.
+  const oldTheme = await evaluate(`document.documentElement.dataset.theme`);
+  await evaluate(`document.documentElement.dataset.theme='glass'`); await settled();
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.app-shell .surface')].filter(e=>e.offsetParent&&!/\\/ 0?\\.\\d+\\)|, 0?\\.\\d+\\)/.test(getComputedStyle(e).backgroundColor)).map(e=>e.className+' '+getComputedStyle(e).backgroundColor)`), []);
+  await evaluate(`document.querySelector('nav[aria-label="Workspaces"] li').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:200,clientY:60}))`); await settled();
+  assert.match(await evaluate(`getComputedStyle(document.querySelector('[role="menu"]').closest('.surface-raised')).backdropFilter`), /blur/);
+  if (process.env.SHOT) (await import("node:fs")).writeFileSync(process.env.SHOT, Buffer.from((await cdp("Page.captureScreenshot",{format:"png"})).data,"base64"));
+  await key('Escape'); await evaluate(`document.documentElement.dataset.theme=${JSON.stringify(oldTheme)}`);
+  // The divider is the whole gap above the terminal panel, not a third of it.
+  assert.equal(await evaluate(`(()=>{const d=[...document.querySelectorAll('[aria-label="Resize terminal panel"]')].find(e=>e.offsetParent);const r=d.getBoundingClientRect();return Math.round(d.nextElementSibling.getBoundingClientRect().top-d.previousElementSibling.getBoundingClientRect().bottom-r.height)})()`), 0);
+  console.log("PASS glass panes are see-through and menus blur the page");
   await evaluate(`document.querySelector(${JSON.stringify(betaTree + " > button")}).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:700,clientY:200}))`);
   await evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]')).find(e=>e.textContent.includes('Remove folder from workspace')).click()`);
   await wait(`document.querySelectorAll('section[aria-label^="Files in "]').length===1`, "folder removed");

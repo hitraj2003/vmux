@@ -39,6 +39,10 @@ export const gitLog = (root: string, limit = 100, skip = 0, revision?: string) =
 export const gitCommitFiles = (root: string, hash: string) => call<string>("git_commit_files", { root, hash }, "");
 export const gitUndoCommit = (root: string) => call<string>("git_undo_commit", { root }, "");
 
+/** Folders opened in VS Code, Cursor, Zed and similar editors, most recent first. */
+export interface EditorProject { path: string; editor: string; opened: number }
+export const editorProjects = () => call<EditorProject[]>("editor_projects", {}, []);
+
 export interface ShellProfile { name: string; path: string }
 export const shellProfiles = () => call<ShellProfile[]>("shell_profiles", {}, []);
 /** Creates a file in the folder; an existing one is left alone. */
@@ -73,6 +77,9 @@ export const browserGo = (id: string, action: "back" | "forward" | "reload" | "u
 /** One DevTools command in a browser tab. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const browserCdp = async (id: string, method: string, params: object = {}): Promise<any> => JSON.parse(await call<string>("browser_cdp", { id, method, params: JSON.stringify(params) }, "{}"));
+/** Shortcuts Vmux takes before a page in a browser tab sees them. */
+export const browserKeys = (keys: string[]) => call<void>("browser_keys", { keys }, undefined);
+export const onShortcut = (run: (pressed: { id: string; key: string }) => void) => inTauri ? listen<{ id: string; key: string }>("vmux-shortcut", (e) => run(e.payload)) : Promise.resolve(() => {});
 export const browserClose = (id: string) => call<void>("browser_close", { id }, undefined);
 export function onBrowser(id: string, fn: (e: BrowserEvent) => void) {
   if (!inTauri) return () => {};

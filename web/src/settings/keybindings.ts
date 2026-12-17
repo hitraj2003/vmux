@@ -35,6 +35,8 @@ export const BINDINGS: Binding[] = [
   { id: "split-right", action: "Split right", keys: ["Ctrl+D"], where: "Workspace" },
   { id: "split-down", action: "Split down", keys: ["Ctrl+Shift+D"], where: "Workspace" },
   { id: "new", action: "New task tab", keys: ["Ctrl+T", "Ctrl+N"], where: "Workspace" },
+  { id: "tab-next", action: "Next tab", keys: ["Ctrl+Tab"], where: "Workspace" },
+  { id: "tab-previous", action: "Previous tab", keys: ["Ctrl+Shift+Tab"], where: "Workspace" },
   { id: "close", action: "Close tab", keys: ["Ctrl+W"], where: "Workspace" },
   { id: "reopen", action: "Reopen closed editor (terminals restart)", keys: ["Ctrl+Shift+T"], where: "Workspace" },
   { id: "zoom", action: "Zoom pane", keys: ["Ctrl+Shift+Enter"], where: "Workspace" },
@@ -60,11 +62,16 @@ export function bindingKeys(id: string): string[] { return read()[id] ?? BINDING
 export function keyStroke(e: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">): string {
   let key = e.key;
   if (/^(Key[A-Z]|Digit[0-9])$/.test(e.code)) key = e.code.replace(/^(Key|Digit)/, "");
-  else key = ({ Comma: ",", Period: ".", Semicolon: ";", Slash: "/", Backslash: "\\", BracketLeft: "[", BracketRight: "]", Backquote: "`", Equal: "=", Minus: "-", NumpadAdd: "=", NumpadSubtract: "-", Numpad0: "0", Space: "Space" } as Record<string, string>)[e.code] ?? (key.length === 1 ? key.toUpperCase() : key);
+  else key = ({ Comma: ",", Period: ".", Semicolon: ";", Slash: "/", Backslash: "\\", BracketLeft: "[", BracketRight: "]", Backquote: "`", Equal: "=", Minus: "-", NumpadAdd: "=", NumpadSubtract: "-", Numpad0: "0", Space: "Space" } as Record<string, string>)[e.code] ?? (key === " " ? "Space" : key.length === 1 ? key.toUpperCase() : key);
   return [e.ctrlKey || e.metaKey ? "Ctrl" : "", e.shiftKey ? "Shift" : "", e.altKey ? "Alt" : "", key].filter(Boolean).join("+");
 }
 export function matchesBinding(e: KeyboardEvent, id: string): boolean { return bindingKeys(id).includes(keyStroke(e)); }
 export function bindingCommand(e: KeyboardEvent): Binding | undefined { return BINDINGS.find((b) => matchesBinding(e, b.id)); }
+/** Commands that also work while a terminal has the keyboard. Plain Ctrl keys belong to the program in it; terminal programs
+ *  do not use Ctrl+Shift and Ctrl+Alt, the keys editors keep for themselves too. */
+export function terminalPasses(e: KeyboardEvent, id: string): boolean {
+  return /^Ctrl\+(Shift|Alt|Tab$)|^F11$/.test(keyStroke(e)) || id.startsWith("zoom-") || id === "terminal";
+}
 export function bindingConflict(id: string, stroke: string): Binding | undefined { return BINDINGS.find((b) => b.id !== id && bindingKeys(b.id).includes(stroke)); }
 export function setBinding(id: string, stroke?: string): string {
   if (!BINDINGS.some((b) => b.id === id)) return "Unknown command.";
