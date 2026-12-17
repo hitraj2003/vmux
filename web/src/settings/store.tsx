@@ -1,4 +1,4 @@
-// Settings store: defaults, then the user's settings.json, then the open folder's .wmux/settings.json.
+// Settings store: defaults, then the user's settings.json, then the open folder's .vmux/settings.json.
 // Writes go to one scope and are saved a moment later. Old localStorage settings move into the user file once.
 // Each file has its own pending save. A failed save stays dirty and can be retried. Values that do not
 // match the schema are hidden from the app but kept in the file, and a file that is not valid JSON is never overwritten.

@@ -204,7 +204,7 @@ pub fn finish_in(
             continue;
         };
         let name = rel.to_string_lossy().replace('\\', "/");
-        if name.starts_with(".wmux/attachments/") { continue; }
+        if name.starts_with(".vmux/attachments/") || name.starts_with(".wmux/attachments/") { continue; }
         if kept.iter().any(|e: &Value| e["path"] == name) {
             continue;
         }

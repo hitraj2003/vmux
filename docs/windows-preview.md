@@ -14,14 +14,14 @@ The preview installer is unsigned. TypeScript and JavaScript editor services are
 
 Vmux runs its engine, workers, and browser and delegation MCP tools in Rust.
 
-Vmux uses `%USERPROFILE%\.wmux\.codex` and `%USERPROFILE%\.wmux\.claude` for provider settings and history. The sign-in buttons run the provider's own command, `claude auth login` or `codex login`, against these folders. The provider's CLI stores the login there. Vmux does not read it, and your terminal login stays as it is.
+Vmux uses `%USERPROFILE%\.vmux\.codex` and `%USERPROFILE%\.vmux\.claude` for provider settings and history. The sign-in buttons run the provider's own command, `claude auth login` or `codex login`, against these folders. The provider's CLI stores the login there. Vmux does not read it, and your terminal login stays as it is.
 
 If Claude shows a code, paste it into the code field in Vmux. If the sign-in still does not finish, sign in from a temporary PowerShell window instead. Run the first line, then the line for your provider. Close that window when you finish.
 
 ```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.wmux\.codex", "$env:USERPROFILE\.wmux\.claude" | Out-Null
-$env:CODEX_HOME = "$env:USERPROFILE\.wmux\.codex"; codex login
-$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.wmux\.claude"; claude auth login
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.vmux\.codex", "$env:USERPROFILE\.vmux\.claude" | Out-Null
+$env:CODEX_HOME = "$env:USERPROFILE\.vmux\.codex"; codex login
+$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.vmux\.claude"; claude auth login
 ```
 
 When you resume a saved Vmux task from an earlier build, Vmux copies the matching provider transcript into its profile if the old transcript is still available. The task's displayed history stays in Vmux. Configure any provider-specific settings you need in the Vmux profile.

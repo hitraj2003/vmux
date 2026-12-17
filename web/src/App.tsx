@@ -30,13 +30,13 @@ import { NotificationHistory, ToastProvider, useNotifications, useToast } from "
 import { FolderSessions, folderName, Home, type Recent, type Session } from "./components/home";
 import { ProviderIcon } from "./components/provider-icon";
 import { SignIn, SignInNotices } from "./components/sign-in";
-import { onAuthEvent, type AuthEvent } from "./auth";
+import { onAuthEvent, PROVIDERS, recheckAuth, signIn, signOut, type AuthEvent } from "./auth";
 import { ChangedFiles, SideRail, useGitFolders, VIEWS, type RevealTarget, type ViewTab } from "./components/side-panel";
 import { FilesView, SearchView } from "./components/work-area";
 import { agentHost, forgetTab, serveAgents, started } from "./browser-agent";
 import { CustomizeLayout, VIEW_DEFAULTS, type LayoutOption, type ViewPrefs } from "./components/customize-layout";
 import { defaultViewer, DiffViewer, FileViewer, GoToFile, NewFolderDialog, ReferencesDialog, type References, type View } from "./components/viewers";
-import { browserClose, browserKeys, onShortcut, editorProjects, gitChangesDiff, openExternal, reveal, type EditorProject } from "./api";
+import { browserClose, browserKeys, onShortcut, editorProjects, gitChangesDiff, openExternal, reveal, checkUpdate, installUpdate, type EditorProject } from "./api";
 import { openFileWindow } from "./file-window";
 import { desktopNotify } from "./notify";
 import { SettingsProvider, useVmuxSettings } from "./settings/store";
@@ -143,6 +143,23 @@ function Workspace() {
   useEffect(() => localStorage.setItem("wmux.sandbox", draftSandbox ? "1" : "0"), [draftSandbox]);
   const [draftPermission, setDraftPermission] = useState(() => prefs.get<string>("agents.defaultPermission"));
   useEffect(() => { setDraftModel(prefs.get<string>("agents.defaultModel")); }, [prefs.values["agents.defaultModel"]]);
+  const checkUpdates = prefs.get<boolean>("updates.check");
+  /** Asks GitHub Releases for a newer Vmux. `quiet` skips the toast when there is none or the check fails. */
+  const updateCheck = useCallback((quiet: boolean) => {
+    checkUpdate().then((u) => {
+      if (u) toast({ title: `Vmux ${u.version} is available`, body: "Vmux restarts to install it. Running agents stop.", tone: "attention",
+        action: { label: "Update and restart", run: () => { installUpdate().catch((e) => toast({ title: "Update failed", body: String(e), tone: "error" })); } } });
+      else if (!quiet) toast({ title: "Vmux is up to date", body: "" });
+    }, (e) => { if (!quiet) toast({ title: "Could not check for updates", body: String(e), tone: "error" }); });
+  }, []);
+  useEffect(() => {
+    if (!checkUpdates) return;
+    const first = setTimeout(() => updateCheck(true), 10000);
+    const daily = setInterval(() => updateCheck(true), 24 * 3600 * 1000);
+    return () => { clearTimeout(first); clearInterval(daily); };
+  }, [checkUpdates, updateCheck]);
+  const ownInstructions = prefs.get<boolean>("agents.ownInstructions");
+  useEffect(() => { send({ op: "instructions", use: !!ownInstructions }).catch(() => {}); }, [ownInstructions]);
   useEffect(() => { setDraftPermission(prefs.get<string>("agents.defaultPermission")); }, [prefs.values["agents.defaultPermission"]]);
   // Desktop notifications follow the Notifications settings.
   const notify = (kind: "approval" | "done" | "error" | "terminal", title: string, body: string) => {
@@ -507,7 +524,7 @@ function Workspace() {
         const ev = loose as unknown as Partial<References> & { text?: string };
         setRefs((r) => r && r.id === loose.id ? { ...r, hits: ev.hits, total: ev.total, error: loose.kind === "error" ? `${ev.text}. Restart Vmux to load the search.` : ev.error } : r);
       }
-      if (["auth", "login", "login_link", "login_problem"].includes(String(loose.kind))) onAuthEvent(loose as unknown as AuthEvent);
+      if (["auth", "login", "login_link", "login_problem", "logout"].includes(String(loose.kind))) onAuthEvent(loose as unknown as AuthEvent);
       if (loose.kind === "asked") window.dispatchEvent(new CustomEvent("wmux:asked", { detail: loose }));
       if (loose.kind === "attached") window.dispatchEvent(new CustomEvent("wmux:attached", { detail: loose }));
       if (loose.kind === "agents") setAgentsInfo({ agents: loose.agents, npm: loose.npm });
@@ -657,8 +674,12 @@ function Workspace() {
     const scanned = skillsByFolder[folder] ?? [];
     const known = new Set(scanned.map((k) => k.name));
     const extra: Skill[] = claudeCommands.filter((n) => !known.has(n) && n !== "compact")
+      .filter((n) => !["login", "logout"].includes(n))
       .map((name) => ({ name, description: "Claude Code command", scope: "user", providers: ["Claude Code"], kind: "command", builtIn: true }));
     const wmux: Skill[] = [{ name: "model", description: "Switch this task's model, for example /model sonnet. Handled by Vmux for both agents.", scope: "user", providers: ["Vmux"], kind: "command", builtIn: true },
+      { name: "login", description: "Sign in to Claude or Codex, for example /login codex. Without a name: the provider of this task's model.", scope: "user", providers: ["Vmux"], kind: "command", builtIn: true },
+      { name: "logout", description: "Sign Vmux out of Claude or Codex. Your terminal login stays.", scope: "user", providers: ["Vmux"], kind: "command", builtIn: true },
+      { name: "account", description: "Show and change the signed-in accounts in Settings.", scope: "user", providers: ["Vmux"], kind: "command", submit: true },
       { name: "compact", description: "Replace the earlier conversation with a summary. Handled by Vmux for both agents.", scope: "user", providers: ["Vmux"], kind: "command", submit: true }];
     for (const m of meta.models) wmux.push({ name: `model ${m.name}`, description: "", scope: "user", providers: [m.provider], kind: "command", submit: true, efforts: m.efforts });
     return [...wmux, ...scanned, ...extra];
@@ -761,7 +782,23 @@ function Workspace() {
     return { model, effort, note: model ? `Model set to ${model}${effort ? ` · ${EFFORT[effort]?.[0] ?? effort}` : ""}, also for new tasks` : `${want ? `No model matches "${match[1]}". ` : ""}Type /model and a name: ${names.join(", ")}` };
   };
 
+  /** "/login", "/logout" and "/account", for either provider. Null when the text is something else. */
+  const accountCommand = (text: string, model: string) => {
+    const match = /^\/(login|logout|account)(?:\s+(\S+))?\s*$/i.exec(text.trim());
+    if (!match) return null;
+    const verb = match[1].toLowerCase();
+    if (verb === "account") { recheckAuth(); openSettings("agents"); return "Accounts are in Settings > Agents."; }
+    const want = match[2]?.toLowerCase();
+    const provider = !want ? providerOf(model, meta.models) : PROVIDERS.find((p) => p.toLowerCase().includes(want) || (want === "claude" && p === "Claude Code"));
+    if (!provider || !PROVIDERS.includes(provider)) return `Type /${verb} claude or /${verb} codex.`;
+    if (verb === "logout") { signOut(provider); return `Signing Vmux out of ${provider}. Your terminal login stays.`; }
+    signIn(provider); openSettings("agents");
+    return `Signing in to ${provider}. Finish in Settings > Agents. To use another account, sign out first or choose Switch account there.`;
+  };
+
   const startTask = (path: string, text: string, surfaceId: string) => {
+    const account = accountCommand(text, draftModel);
+    if (account) { toast({ title: "Accounts", body: account, tone: "attention" }); return; }
     const command = modelCommand(text);
     if (command) {
       if (command.model) setDefaultModel(command.model);
@@ -826,6 +863,8 @@ function Workspace() {
 
   const sendMessage = (task: Task, text: string) => {
     if (text.trim() === "/compact") { compact(task); return; }
+    const account = accountCommand(text, task.model);
+    if (account) { dispatch({ type: "note", id: task.id, text: account }); return; }
     if (text.trim() === "/clear") {
       if (task.status === "running" || task.status === "attention") { dispatch({ type: "note", id: task.id, text: "Stop the agent before clearing the chat." }); return; }
       if (!window.confirm("Clear this chat? The conversation will be removed.")) return;
@@ -1509,6 +1548,7 @@ function Workspace() {
     { id: "settings", label: "Open settings", group: "Settings", hint: "Ctrl+,", icon: <Settings className="size-4" />, run: () => openSettings() },
     { id: "settings-agents", label: "Configure agents", group: "Settings", icon: <Settings className="size-4" />, run: () => openSettings("agents") },
     { id: "settings-terminal", label: "Terminal settings", group: "Settings", icon: <SquareTerminal className="size-4" />, run: () => openSettings("terminal") },
+    { id: "check-updates", label: "Check for updates", group: "Settings", icon: <Settings className="size-4" />, run: () => updateCheck(false) },
     { id: "settings-keys", label: "Keyboard shortcuts", group: "Settings", icon: <Settings className="size-4" />, run: () => openSettings("keybindings") },
     ...THEMES.map((t) => ({ id: `theme-${t.value}`, label: `Theme: ${t.label}`, group: "Appearance", icon: <Palette className="size-4" />, run: () => setSettings({ theme: t.value }) })),
     { id: "light", label: "Light appearance", group: "Appearance", icon: <Sun className="size-4" />, run: () => setSettings({ mode: "light" }) },

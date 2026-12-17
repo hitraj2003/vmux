@@ -16,7 +16,7 @@ fn login_creates_profiles_reports_status_and_can_be_cancelled() {
     fs::write(bin.join("claude.cmd"), "@echo off\r\nif \"%2\"==\"status\" goto status\r\necho If the browser did not open, visit: https://claude.ai/oauth/test?a=1^&b=2\r\nset /p code=\r\necho https://example.invalid/secret 1>&2\r\necho Bad code %code% 1>&2\r\nexit /b 1\r\n:status\r\necho {\"loggedIn\": false}\r\nexit /b 1\r\n").unwrap();
     let mut paths = vec![bin];
     paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    let root = folder.join(".wmux");
+    let root = folder.join(".vmux");
     let mut process = Command::new(env!("CARGO_BIN_EXE_wmux-engine"))
         .env("PATH", std::env::join_paths(paths).unwrap())
         .env("WMUX_PROVIDER_ROOT", &root)

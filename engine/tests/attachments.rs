@@ -81,7 +81,7 @@ send({'method':'turn/completed','params':{'threadId':'images','turn':{'status':'
     let history = json!({"type":"session_meta","payload":{"id":session,"cwd":folder}});
     let original = sessions.join(format!("rollout-2026-12-16T12-00-00-{session}.jsonl"));
     fs::write(&original, history.to_string()).unwrap();
-    let isolated = folder.join(".wmux");
+    let isolated = folder.join(".vmux");
     let mut process = Command::new(env!("CARGO_BIN_EXE_wmux-engine"))
         .env("PATH", paths)
         .env("WMUX_PROVIDER_ROOT", &isolated)

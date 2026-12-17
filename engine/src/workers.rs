@@ -13,7 +13,7 @@ pub fn root() -> PathBuf {
     std::env::var_os("WMUX_WORKERS_DIR")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".wmux/workers"))
+        .unwrap_or_else(|| home().join(".vmux/workers"))
 }
 fn alive(folder: &std::path::Path) -> bool {
     let pid = fs::read_to_string(folder.join("pid"))

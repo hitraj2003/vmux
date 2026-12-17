@@ -249,7 +249,8 @@ impl State {
             "worker_reply" | "worker_stop" => &["worker"],
             "references" => &["id", "name", "folder"],
             "agent_action" => &["id", "action", "agent"],
-            "login" | "login_open" => &["provider"],
+            "login" | "login_open" | "logout" => &["provider"],
+            "instructions" => &["use"],
             "login_code" => &["provider", "code"],
             _ => &[],
         };
@@ -270,6 +271,7 @@ impl State {
                 });
                 match resolved {
                     Ok((provider, model, mode)) => {
+                        login::sync_instructions();
                         let task = s(&c["id"]);
                         let turn = self.register(task);
                         self.task_emit(task, json!({"kind":"started", "provider":provider}));
@@ -296,6 +298,18 @@ impl State {
                 let state = self.clone();
                 std::thread::spawn(move || login::login(state, provider, turn));
             }
+            "logout" => {
+                let provider = s(&c["provider"]).to_string();
+                if provider != "Claude Code" && provider != "Codex" {
+                    return self.emit(json!({"id":login::id(&provider), "kind":"logout", "provider":provider, "error":"Unknown provider."}));
+                }
+                if self.running.lock().map(|r| r.contains_key(&login::id(&provider))).unwrap_or(true) {
+                    return;
+                }
+                let state = self.clone();
+                std::thread::spawn(move || login::logout(state, provider));
+            }
+            "instructions" => login::set_instructions(c["use"].as_bool().unwrap_or(false)),
             "login_open" | "login_code" => {
                 let provider = s(&c["provider"]);
                 let result = if op == "login_open" { login::open(provider) } else { login::code(provider, s(&c["code"])) };

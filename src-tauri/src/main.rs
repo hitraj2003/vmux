@@ -79,7 +79,7 @@ fn allow_ctrl_c() {}
 
 fn commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
-            engine_send, launch_folder, recent::editor_projects, set_window_material,
+            engine_send, launch_folder, update_check, update_install, recent::editor_projects, set_window_material,
             workspace::list_dir, workspace::list_files, workspace::read_text, workspace::read_image, workspace::write_text, workspace::settings_read, workspace::settings_write, workspace::settings_path, workspace::create_folder,
             workspace::reveal, workspace::open_external, workspace::create_file, terminal::shell_profiles, workspace::git_status, workspace::git_diff, workspace::git_show, workspace::git_branches, workspace::git_switch, workspace::git_sync, workspace::git_discard, workspace::git_stash, workspace::git_log, workspace::git_commit_files, workspace::git_undo_commit, workspace::git_stage,
             workspace::git_commit, workspace::git_staged_diff,
@@ -102,7 +102,9 @@ fn main() {
     if std::env::var_os("WMUX_PROVIDER_ROOT").is_none_or(|root| root.is_empty()) {
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
             .expect("Vmux requires a user home directory");
-        std::env::set_var("WMUX_PROVIDER_ROOT", PathBuf::from(home).join(".wmux"));
+        let home = PathBuf::from(home);
+        migrate_dir(&home.join(".wmux"), &home.join(".vmux"));
+        std::env::set_var("WMUX_PROVIDER_ROOT", home.join(".vmux"));
     }
     // Memory: run the GPU in the browser process (saves about 40 MB) and skip Edge extras.
     // Set through the environment so every webview (main, file windows, browser tabs) shares one environment.
@@ -115,6 +117,7 @@ fn main() {
     let commands = commands();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .manage(terminal::Terminals::default())
         .manage(Engine { commands: Mutex::new(None) })
@@ -212,4 +215,40 @@ fn saved_env_names() -> Vec<String> {
 #[cfg(not(windows))]
 fn saved_env_names() -> Vec<String> {
     Vec::new()
+}
+
+/// Moves a legacy `.wmux` folder to its `.vmux` name. When both exist, as when something created the new one
+/// first, each entry the new folder lacks moves across, and the old folder is removed once empty.
+pub fn migrate_dir(old: &std::path::Path, new: &std::path::Path) {
+    if !old.is_dir() { return; }
+    let warn = |from: &std::path::Path, e: std::io::Error| eprintln!("Vmux could not move {} to {}: {e}. Close other apps that use it, then restart Vmux.", from.display(), new.display());
+    if !new.exists() {
+        if let Err(e) = std::fs::rename(old, new) { warn(old, e); }
+        return;
+    }
+    if !new.is_dir() { return; }
+    for entry in std::fs::read_dir(old).into_iter().flatten().flatten() {
+        let target = new.join(entry.file_name());
+        if target.exists() {
+            if entry.path().is_dir() && target.is_dir() { migrate_dir(&entry.path(), &target); }
+        } else if let Err(e) = std::fs::rename(entry.path(), &target) { warn(&entry.path(), e); }
+    }
+    let _ = std::fs::remove_dir(old);
+}
+
+/// The newer version on GitHub Releases, or null when this one is current.
+#[tauri::command]
+async fn update_check(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    Ok(update.map(|u| serde_json::json!({"version": u.version, "notes": u.body.unwrap_or_default()})))
+}
+/// Downloads the newer version, checks its signature, installs it and restarts Vmux.
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?
+        .ok_or("Vmux is up to date.")?;
+    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    app.restart();
 }

@@ -17,6 +17,9 @@ export const readImage = (root: string, path: string) => call<string>("read_imag
 export const readText = (root: string, path: string) => call<string>("read_text", { root, path }, "");
 export const writeText = (root: string, path: string, text: string) => call<void>("write_text", { root, path, text }, undefined);
 export const createFolder = (path: string) => call<string>("create_folder", { path }, path);
+export interface Update { version: string; notes: string }
+export const checkUpdate = () => call<Update | null>("update_check", {}, null);
+export const installUpdate = () => call<void>("update_install", {}, undefined);
 export const openExternal = (path: string) => call<void>("open_external", { path }, undefined);
 export const reveal = (path: string) => call<void>("reveal", { path }, undefined);
 export const gitStatus = (root: string) =>

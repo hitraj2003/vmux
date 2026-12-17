@@ -64,7 +64,7 @@ const mock = `(() => {
         if (request.op === 'skills') setTimeout(() => emit({kind:'skills', folder:request.folder, skills:[]}), 10);
         if (request.op === 'run' && !state.holdTurns) setTimeout(() => { emit({kind:'session', id:request.id, session:'new-'+request.id}); emit({kind:'output', id:request.id, text:'Mock reply'}); emit({kind:'done',id:request.id,error:''}); }, 30);
         if (request.op === 'cancel') setTimeout(() => emit({kind:'done', id:request.id, error:'', stopped:true}), 30);
-        if (request.op === 'attach') setTimeout(() => emit({kind:'attached', id:request.id, path:request.folder+'/.wmux/attachments/'+request.name, error:''}), 10);
+        if (request.op === 'attach') setTimeout(() => emit({kind:'attached', id:request.id, path:request.folder+'/.vmux/attachments/'+request.name, error:''}), 10);
         if (request.op === 'workers' && sessionStorage.workerFixture) setTimeout(() => {
           emit({...JSON.parse(sessionStorage.workerFixture),restored:true});
           emit({kind:'worker_log',worker:'worker-restart',text:${JSON.stringify("codex\nRestored worker reply\n")}});
@@ -249,8 +249,8 @@ try {
   const started=(await runs()).at(-1);
   assert.equal(started.folder,folders[6]);
   assert.equal(started.resume,undefined);
-  assert.match(started.prompt,/\.wmux\/attachments\/picked\.txt/);
-  assert.match(started.prompt,/\.wmux\/attachments\/dropped\.txt/);
+  assert.match(started.prompt,/\.vmux\/attachments\/picked\.txt/);
+  assert.match(started.prompt,/\.vmux\/attachments\/dropped\.txt/);
   assert.equal(await evaluate(`!!document.querySelector('${home}')`),false);
   const composer = 'textarea[placeholder="Message is queued until this turn ends."]';
   await wait(`!!document.querySelector(${JSON.stringify(composer)})`, "running composer");

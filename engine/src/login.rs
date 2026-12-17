@@ -63,6 +63,68 @@ pub fn create_profiles() {
         }
     }
 }
+/// Who is signed in, as the CLI reports it: an email, or the kind of login. Empty when unknown.
+fn account(provider: &str) -> String {
+    if provider == "Codex" {
+        return run(&strings(&["codex", "login", "status"]), "", "", 20).ok().filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&[&o.stdout[..], &o.stderr[..]].concat()).lines().map(str::trim).find(|l| l.to_ascii_lowercase().starts_with("logged in")).unwrap_or("").to_string())
+            .map(|l| tail(&l, 120)).unwrap_or_default();
+    }
+    let Some(v) = run(&strings(&["claude", "auth", "status", "--json"]), "", "", 20).ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok()) else { return String::new() };
+    let email = ["email", "emailAddress"].iter().find_map(|k| v[k].as_str().or_else(|| v["account"][k].as_str())).unwrap_or("");
+    let kind = ["subscriptionType", "authMethod"].iter().find_map(|k| v[k].as_str()).unwrap_or("");
+    tail(&[email, kind].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(", "), 120)
+}
+/// Signs the Vmux profile out. The terminal login stays.
+pub fn logout(state: Arc<State>, provider: String) {
+    let args: &[&str] = if provider == "Codex" { &["codex", "logout"] } else { &["claude", "auth", "logout"] };
+    let error = match run(&strings(args), "", "", 30) {
+        Ok(o) if o.status.success() => String::new(),
+        Ok(o) => Some(tail(String::from_utf8_lossy(&o.stderr).trim(), 300)).filter(|e| !e.is_empty()).unwrap_or_else(|| "The sign-out did not finish.".into()),
+        Err(e) => e,
+    };
+    if error.is_empty() { restart(&state, &provider); }
+    state.emit(json!({"id":id(&provider), "kind":"logout", "provider":provider, "error":error}));
+    status(&state);
+}
+/// Processes started before a login change keep the old login. Idle ones restart on the next message.
+fn restart(state: &State, provider: &str) {
+    if provider == "Codex" {
+        if state.running.lock().map(|r| r.is_empty()).unwrap_or(false) {
+            state.codex_chats.lock().map(|mut c| c.clear()).ok();
+            codex::shutdown(state);
+        }
+    } else if let Some(live) = state.spare.lock().ok().and_then(|mut s| s.take()) {
+        live.kill();
+    }
+}
+
+/// When on, the Vmux profiles use the user's own instruction files: ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md.
+static OWN_INSTRUCTIONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_instructions(on: bool) {
+    OWN_INSTRUCTIONS.store(on, Ordering::SeqCst);
+    sync_instructions();
+}
+/// Copies each instruction file into its profile, or removes a copy that is no longer wanted.
+/// A profile file that differs from the user's own was written there by hand, so it is never removed.
+pub fn sync_instructions() {
+    if wmux_profiles().is_none() { return; }
+    let on = OWN_INSTRUCTIONS.load(Ordering::SeqCst);
+    for (own, profile, name) in [(personal_claude_home(), claude_home(), "CLAUDE.md"), (personal_codex_home(), codex_home(), "AGENTS.md")] {
+        let (own, copy) = (own.join(name), profile.join(name));
+        if own == copy { continue; }
+        let text = std::fs::read(&own).ok();
+        if on {
+            if let Some(text) = text {
+                if std::fs::read(&copy).ok().as_ref() != Some(&text) && std::fs::create_dir_all(&profile).is_ok() {
+                    if let Err(e) = std::fs::write(&copy, text) { eprintln!("could not copy {}: {e}", own.display()); }
+                }
+            }
+        } else if text.is_some() && std::fs::read(&copy).ok() == text {
+            let _ = std::fs::remove_file(&copy);
+        }
+    }
+}
 /// Null when the CLI gives no clear answer, so the UI does not ask for a sign-in that may not be needed.
 fn signed_in(provider: &str) -> Value {
     if provider == "Codex" {
@@ -83,7 +145,9 @@ pub fn status(state: &State) {
     let checks = PROVIDERS.map(|provider| {
         std::thread::spawn(move || {
             let installed = which(if provider == "Codex" { "codex" } else { "claude" }).is_some();
-            json!({"provider":provider, "installed":installed, "signed_in":if installed { signed_in(provider) } else { Value::Null }})
+            let signed = if installed { signed_in(provider) } else { Value::Null };
+            let account = if signed == true { account(provider) } else { String::new() };
+            json!({"provider":provider, "installed":installed, "signed_in":signed, "account":account})
         })
     });
     let providers = checks.into_iter().filter_map(|c| c.join().ok()).collect::<Vec<_>>();
@@ -95,20 +159,9 @@ pub fn login(state: Arc<State>, provider: String, turn: Arc<Turn>) {
     if stopped {
         error.clear();
     }
-    let idle = state.running.lock().map(|mut r| {
-        r.remove(&id(&provider));
-        r.is_empty()
-    }).unwrap_or(false);
+    state.running.lock().map(|mut r| r.remove(&id(&provider))).ok();
     if error.is_empty() && !stopped {
-        // Processes started before the sign-in keep the old login. Idle ones restart on the next message.
-        if provider == "Codex" {
-            if idle {
-                state.codex_chats.lock().map(|mut c| c.clear()).ok();
-                codex::shutdown(&state);
-            }
-        } else if let Some(live) = state.spare.lock().ok().and_then(|mut s| s.take()) {
-            live.kill();
-        }
+        restart(&state, &provider);
     }
     state.emit(json!({"id":id(&provider), "kind":"login", "provider":provider, "error":error, "stopped":stopped}));
     status(&state);

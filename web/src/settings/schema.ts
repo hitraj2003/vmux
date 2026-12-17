@@ -94,10 +94,12 @@ export const SETTINGS: SettingDef[] = [
   // Agents (defaults; the agent list and MCP servers are custom sections on the page)
   { key: "agents.defaultModel", page: "agents", section: "Defaults", label: "Default model", description: "Model for new tasks. /model in a chat changes it too.", type: { kind: "text", placeholder: "Opus 5.5" }, default: "Opus 5.5" },
   { key: "agents.defaultPermission", page: "agents", section: "Defaults", label: "Default permission", description: "Permission mode for new tasks.", type: { kind: "select", options: ["Ask for approval", "Read only", "Edit mode", "Auto mode", "God mode"].map((value) => ({ value, label: value })) }, default: "Ask for approval" },
+  { key: "agents.ownInstructions", page: "agents", section: "Instructions", label: "Use my instruction files", description: "Vmux agents also follow ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md, the files your terminal Claude Code and Codex use.", userOnly: true, type: yes, default: false },
   { key: "showAgents", page: "agents", section: "Delegation", label: "Open delegated agents as panes", description: "Each agent opens as a split beside its task. Each task can override this.", type: yes, default: true },
   { key: "simulateLimit", page: "agents", section: "Testing", label: "Simulate usage limit", description: "New tasks pause after their first turn and ask where to continue.", userOnly: true, type: yes, default: false },
 
   // Notifications
+  { key: "updates.check", page: "advanced", section: "Updates", label: "Check for updates", description: "At start and once a day, from GitHub Releases. Vmux asks before it installs. Command palette: Check for updates.", userOnly: true, type: yes, default: true },
   { key: "notify.approval", page: "notifications", section: "Desktop notifications", label: "Approval requested", description: "When an agent asks for permission.", type: yes, default: true },
   { key: "notify.done", page: "notifications", section: "Desktop notifications", label: "Turn completed", description: "When a task finishes its turn.", type: yes, default: true },
   { key: "notify.error", page: "notifications", section: "Desktop notifications", label: "Turn stopped or paused", description: "Errors and usage-limit pauses.", type: yes, default: true },

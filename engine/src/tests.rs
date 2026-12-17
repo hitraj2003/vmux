@@ -452,18 +452,21 @@ fn attachments_are_staged_ignored_and_scoped_to_the_workspace() {
     let name = "outside name.txt";
     let path = events::save_workspace_attachment(name, "Zmlyc3QgbGluZQo=", root).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"first line\n");
-    assert!(resolved(&path).starts_with(resolved(temp.0.join(".wmux/attachments"))));
+    assert!(resolved(&path).starts_with(resolved(temp.0.join(".vmux/attachments"))));
     let prompt = format!("Read this.\n\nAttached files:\n- {path}");
     assert_eq!(events::attached_in(&prompt, root), vec![path.clone()]);
     let other = Temp::new();
     assert!(events::attached_in(&prompt, other.0.to_str().unwrap()).is_empty());
+    // A chat saved before the .wmux to .vmux rename still finds its file.
+    let legacy = path.replacen(".vmux", ".wmux", 1);
+    assert_eq!(events::attached_in(&format!("Attached files:\n- {legacy}"), root), vec![path.clone()]);
     assert!(git(root, &["check-ignore", "-q", "--", &path]).unwrap().status.success());
     assert!(git_status(root).contains("Clean"));
     assert!(events::save_workspace_attachment(name, "invalid!", root).is_err());
     assert!(events::save_workspace_attachment(name, "eA==", "").is_err());
     assert!(events::save_workspace_attachment(name, "eA==", &path).is_err());
     let blocked = Temp::new();
-    fs::write(blocked.0.join(".wmux"), "file").unwrap();
+    fs::write(blocked.0.join(".vmux"), "file").unwrap();
     assert!(events::save_workspace_attachment(name, "eA==", blocked.0.to_str().unwrap()).is_err());
 }
 

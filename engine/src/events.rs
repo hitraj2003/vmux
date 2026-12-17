@@ -290,7 +290,7 @@ pub fn save_workspace_attachment(name: &str, data: &str, workspace: &str) -> Res
     let root = fs::canonicalize(workspace).map_err(|e| e.to_string())?;
     if !root.is_dir() { return Err("The attachment workspace is not a folder.".into()); }
     let mut storage = root.clone();
-    for part in [".wmux", "attachments"] {
+    for part in [".vmux", "attachments"] {
         storage.push(part);
         if let Ok(meta) = fs::symlink_metadata(&storage) {
             if meta.file_type().is_symlink() || !meta.is_dir() {
@@ -307,7 +307,7 @@ pub fn save_workspace_attachment(name: &str, data: &str, workspace: &str) -> Res
             let location = git(workspace, &["rev-parse", "--git-path", "info/exclude"])?;
             if !location.status.success() { return Err("Cannot exclude generated attachments from Git.".into()); }
             let exclude = root.join(String::from_utf8_lossy(&location.stdout).trim());
-            let pattern = format!("/{}.wmux/attachments/", String::from_utf8_lossy(&prefix.stdout).trim());
+            let pattern = format!("/{}.vmux/attachments/", String::from_utf8_lossy(&prefix.stdout).trim());
             let saved = match fs::read_to_string(&exclude) {
                 Ok(text) => text,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -348,12 +348,21 @@ fn save_attachment_at(name: &str, data: &str, storage: &Path) -> Result<String, 
 pub fn attached(prompt: &str) -> Vec<String> {
     attached_in(prompt, "")
 }
+/// Chats saved before the rename list files under `.wmux/attachments`; Vmux moved that folder to `.vmux`.
+fn legacy_attachment(p: &str) -> Option<String> {
+    if Path::new(p).is_file() { return None; }
+    let moved = [("/.wmux/attachments/", "/.vmux/attachments/"), ("\\.wmux\\attachments\\", "\\.vmux\\attachments\\")]
+        .iter().find(|(old, _)| p.contains(old)).map(|(old, new)| p.replacen(old, new, 1))?;
+    Path::new(&moved).is_file().then_some(moved)
+}
 pub fn attached_in(prompt: &str, workspace: &str) -> Vec<String> {
     let mut roots = vec![attachments()];
-    if !workspace.is_empty() { roots.push(Path::new(workspace).join(".wmux/attachments")); }
+    if !workspace.is_empty() { roots.push(Path::new(workspace).join(".vmux/attachments")); }
     let mut found = vec![];
     for l in prompt.lines() {
         if let Some(p) = l.strip_prefix("- ") {
+            let moved = legacy_attachment(p);
+            let p = moved.as_deref().unwrap_or(p);
             for root in &roots {
             let path = resolved(p);
             if let Ok(rel) = path.strip_prefix(resolved(root)) {

@@ -427,13 +427,22 @@ pub fn write_text(root: String, path: String, text: String, expected: Option<Str
     std::fs::write(&file, text).map_err(|e| e.to_string())
 }
 
-/// Settings file: the user's (`%APPDATA%\Vmux\settings.json`) or a folder's (`<folder>\.wmux\settings.json`).
+/// Settings file: the user's (`%APPDATA%\Vmux\settings.json`) or a folder's (`<folder>\.vmux\settings.json`).
 fn settings_file(folder: &Option<String>) -> Result<PathBuf, String> {
     match folder.as_deref().filter(|f| !f.is_empty()) {
-        Some(folder) => Ok(PathBuf::from(folder).join(".wmux").join("settings.json")),
+        Some(folder) => {
+            let folder = PathBuf::from(folder);
+            crate::migrate_dir(&folder.join(".wmux"), &folder.join(".vmux"));
+            Ok(folder.join(".vmux").join("settings.json"))
+        }
         None => {
-            let base = std::env::var_os("APPDATA").ok_or("APPDATA is not set.")?;
-            Ok(PathBuf::from(base).join("Wmux").join("settings.json"))
+            let base = PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA is not set.")?);
+            // Windows names are case-insensitive, so the old folder moves only when it is still named Wmux.
+            if std::fs::read_dir(&base).map(|d| d.flatten().any(|e| e.file_name() == "Wmux")).unwrap_or(false) {
+                crate::migrate_dir(&base.join("Wmux"), &base.join("Vmux.tmp"));
+                crate::migrate_dir(&base.join("Vmux.tmp"), &base.join("Vmux"));
+            }
+            Ok(base.join("Vmux").join("settings.json"))
         }
     }
 }

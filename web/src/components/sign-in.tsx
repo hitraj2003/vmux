@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { cancelSignIn, checkAuth, openSignInPage, sendSignInCode, signIn, signInProblem, useAuth } from "../auth";
+import { cancelSignIn, checkAuth, openSignInPage, sendSignInCode, signIn, signInProblem, signOut, switchAccount, useAuth } from "../auth";
 import { Button, IconButton } from "../ui";
 import { ProviderIcon } from "./provider-icon";
 
@@ -49,6 +49,26 @@ function SignInLink({ provider, link }: { provider: string; link: string }) {
           <Button type="submit" disabled={!code.trim()}>Submit code</Button>
         </form>
       )}
+    </div>
+  );
+}
+
+/** One provider's account in Settings and for /account: who is signed in, with Switch account and Sign out. */
+export function Account({ provider }: { provider: string }) {
+  const auth = useAuth()[provider];
+  useEffect(checkAuth, []);
+  if (!auth?.installed) return null;
+  if (auth.busy || auth.signedIn !== true) return <SignIn provider={provider} failedAt={auth.signedIn === false ? 0 : undefined} />;
+  return (
+    <div data-account={provider} className="mb-2 flex flex-wrap items-center gap-3 rounded-xl border line px-4 py-3">
+      <ProviderIcon provider={provider} className="size-5" />
+      <div className="min-w-0 flex-1 basis-48">
+        <p className="text-body font-medium">Signed in to {provider}</p>
+        <p className="text-small text-muted-foreground">{auth.account || "Account details not available."}</p>
+        {auth.error && <p role="alert" className="text-small text-destructive">{auth.error}</p>}
+      </div>
+      <Button disabled={auth.signingOut} onClick={() => switchAccount(provider)}>Switch account</Button>
+      <Button disabled={auth.signingOut} onClick={() => signOut(provider)}>{auth.signingOut ? "Signing out" : "Sign out"}</Button>
     </div>
   );
 }
