@@ -1,6 +1,7 @@
 // Customize layout: which parts of the window show, and where.
 import { useState } from "react";
-import { Check } from "lucide-react";
+import { Check, Trash2 } from "lucide-react";
+import { IconButton } from "./icon-button";
 import { Dialog } from "../ui";
 
 /** Parts of the window outside the panes, the same in every workspace. */
@@ -46,8 +47,8 @@ export function CustomizeLayout({ open, options, onReset, onClose, view, dockPos
         <p role="status" className="text-small text-destructive">{error}</p>
         <ul>{presets.map((preset) => <li key={preset.name} className="flex items-center gap-2 py-1 text-small">
           <span className="min-w-0 flex-1 break-words">{preset.name}</span>
-          <button className="interactive rounded-md px-2 py-1 hover:bg-accent" onClick={() => onApply(preset)} aria-label={`Apply ${preset.name}`}>Apply</button>
-          <button className="interactive rounded-md px-2 py-1 text-muted-foreground hover:bg-accent" onClick={() => save(presets.filter((p) => p.name !== preset.name))} aria-label={`Delete ${preset.name}`}>Delete</button>
+          <IconButton label={`Apply ${preset.name}`} icon={Check} onClick={() => onApply(preset)} />
+          <IconButton label={`Delete ${preset.name}`} icon={Trash2} onClick={() => save(presets.filter((p) => p.name !== preset.name))} />
         </li>)}</ul>
       </section>
       <div className="max-h-[60vh] overflow-auto">

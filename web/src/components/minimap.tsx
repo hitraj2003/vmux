@@ -71,7 +71,10 @@ export function Minimap({ lines, scroller }: { lines: MiniLine[]; scroller: RefO
     const observer = new ResizeObserver(schedule);
     observer.observe(el);
     if (canvas.current) observer.observe(canvas.current);
-    return () => { cancelAnimationFrame(frame); el.removeEventListener("scroll", schedule); observer.disconnect(); };
+    // The colours are read when drawing, so another theme or light and dark needs a new drawing.
+    const theme = new MutationObserver(schedule);
+    theme.observe(document.documentElement, { attributes: true });
+    return () => { cancelAnimationFrame(frame); el.removeEventListener("scroll", schedule); observer.disconnect(); theme.disconnect(); };
   }, [draw, scroller]);
 
   // Pointer: jump so the clicked line is centered, then follow the drag.
@@ -80,7 +83,7 @@ export function Minimap({ lines, scroller }: { lines: MiniLine[]; scroller: RefO
     if (!g) return;
     const r = g.c.getBoundingClientRect();
     const y = clientY - r.top - grab + g.offset;
-    const ratio = Math.min(1, Math.max(0, y / Math.max(1, g.total - (g.total > g.height ? 0 : 0))));
+    const ratio = Math.min(1, Math.max(0, y / Math.max(1, g.total)));
     g.el.scrollTop = ratio * g.el.scrollHeight;
   };
 
@@ -95,9 +98,10 @@ export function Minimap({ lines, scroller }: { lines: MiniLine[]; scroller: RefO
         const grab = onBox && g ? e.clientY - r.top - g.top : (g?.view ?? 0) / 2;
         scrollTo(e.clientY, grab);
         const move = (ev: PointerEvent) => scrollTo(ev.clientY, grab);
-        const up = () => { target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", up); };
+        const up = () => { target.removeEventListener("pointermove", move); target.removeEventListener("lostpointercapture", up); };
         target.addEventListener("pointermove", move);
-        target.addEventListener("pointerup", up);
+        // Also comes when the drag is cancelled.
+        target.addEventListener("lostpointercapture", up);
       }}>
       <canvas ref={canvas} className="block h-full w-full" />
       <div ref={box} className="minimap-view pointer-events-none absolute inset-x-0" />

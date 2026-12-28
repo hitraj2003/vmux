@@ -86,7 +86,7 @@ export function InlineEdit({ editor, path }: { editor: EditorView; path: string 
           from: update.changes.mapPos(range.current.from, -1), to: update.changes.mapPos(range.current.to, 1),
         };
       }),
-      keymap.of([{ key: "Alt-i", run: () => { open.current(); return true; } }]),
+      keymap.of([{ key: "Alt-i", run: () => { open.current(); return true; } }, { key: "Mod-i", run: () => { open.current(); return true; } }]),
     ];
     const installed = bindings.current.get(editor.state) !== undefined;
     editor.dispatch({ effects: installed ? bindings.current.reconfigure(extensions)
@@ -127,7 +127,7 @@ export function InlineEdit({ editor, path }: { editor: EditorView; path: string 
     job.current = controller;
     try {
       const answer = await ask(promptFor(path, all.sliceString(Math.max(0, from - around), from), text, all.sliceString(to, to + around), wish, last),
-        String(prefs.values["agents.defaultModel"] || "Opus 5.5"), path.replace(/[\\/][^\\/]*$/, ""), controller.signal);
+        String(prefs.values["agents.defaultModel"] || "Opus 5.6"), path.replace(/[\\/][^\\/]*$/, ""), controller.signal);
       if (controller.signal.aborted) return;
       result.current = clean(answer, text);
       editor.dispatch({ effects: [mark.of(range.current!), EditorView.scrollIntoView(range.current!.from, { y: "center" })] });

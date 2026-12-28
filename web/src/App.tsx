@@ -1,27 +1,31 @@
+import { keep } from "./storage";
 import { resizeStep, tokenSize, useResizeDrag } from "./components/drag";
 import "./index.css";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
-import { FoldVertical, ArrowUp, Bell, Bookmark, CheckCircle2, ChevronDown, ChevronRight, Columns2, FileCode2, FileSearch, Folder, FolderOpen, FolderPlus, GitBranch, House, Maximize2, MessagesSquare, Moon, Palette, PanelBottom, PanelLeft, PanelRight, Plus, Rows2, Settings, ShieldAlert, SquareTerminal, Sun, Users, X } from "lucide-react";
+import { Bell, Bookmark, CheckCircle2, ChevronDown, ChevronRight, Columns2, FileCode2, FileSearch, Folder, FolderOpen, FolderPlus, GitBranch, House, Maximize2, MessagesSquare, Moon, Palette, PanelBottom, PanelLeft, PanelRight, Plus, Rows2, Settings, SquareTerminal, Sun, X } from "lucide-react";
 import { flushSync } from "react-dom";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AITextLoading from "./components/kokonutui/ai-text-loading";
 import AIToolApproval from "./components/kokonutui/ai-tool-approval";
 import { ask, inTauri, launchFolder, pickFolder as nativePickFolder, send, subscribe, type EngineEvent } from "./engine";
 import { cn } from "./lib/utils";
-import { textSize, useSettings, type Mode, type Settings as AppSettings, type Theme } from "./settings/appearance";
-import { realModel, type Queued, followUp, nativeResume, providerOf, loadState, newTask, reducer, saveState, statusLabel, type Action, type State, type Task } from "./store";
-import { Button, Collapse, Dialog, IconButton, Panel, small, spring, StatusDot, Switch } from "./ui";
+import { textSize, useSettings, type Theme } from "./settings/appearance";
+import { realModel, type Queued, followUp, nativeResume, providerOf, loadState, newTask, reducer, saveState, statusLabel, type Action, type Message, type State, type Task } from "./store";
+import { Button, Collapse, Dialog, IconButton, Panel, small, spring, StatusDot } from "./ui";
 import { ActivityGroup } from "./components/activity";
-import { carryEffort, composers, EFFORT, PromptInput, SentFiles, splitAttachments } from "./components/prompt-input";
+import { askFirst } from "./components/ask-first";
+import { FolderSymbols } from "./components/folder-symbols";
+import { attachedPaths, carryEffort, composers, EFFORT, mention, PromptInput, SentFiles, splitAttachments } from "./components/prompt-input";
 import AIToolCalls from "./components/kokonutui/ai-tool-calls";
 import AIDiffReview, { type FileDecision } from "./components/kokonutui/ai-diff-review";
 import { setLimits, StatusLine } from "./components/status-line";
 import { HandoffCard, RunLanes } from "./components/run-cards";
 import { BranchControls, EditMessage, Thought } from "./components/message-branches";
+import { GoBackDialog, GoBackList, restoreFiles, WentBack, type Went } from "./components/go-back";
 import { QueueList } from "./components/kokonutui/ai-message-queue";
 import AIContextMeter from "./components/kokonutui/ai-context-meter";
 import { CommandPalette, type Command } from "./components/command-palette";
-import { fullPath, isDirty, jumpTo, useDirtyFiles } from "./components/file-state";
+import { fullPath, isDirty, jumpTo, movePlace, useDirtyFiles } from "./components/file-state";
 import { startDrag, takesBack } from "./components/drag";
 import { FileMenuContext, MenuHost, openMenu, openNextMenu, type MenuItem } from "./components/context-menu";
 import { Dropdown } from "./components/dropdown";
@@ -30,12 +34,17 @@ import { NotificationHistory, ToastProvider, useNotifications, useToast } from "
 import { FolderSessions, folderName, Home, type Recent, type Session } from "./components/home";
 import { ProviderIcon } from "./components/provider-icon";
 import { SignIn, SignInNotices } from "./components/sign-in";
-import { onAuthEvent, PROVIDERS, recheckAuth, signIn, signOut, type AuthEvent } from "./auth";
-import { ChangedFiles, SideRail, useGitFolders, VIEWS, type RevealTarget, type ViewTab } from "./components/side-panel";
-import { FilesView, SearchView } from "./components/work-area";
+import { checkAuth, onAuthEvent, PROVIDERS, recheckAuth, signIn, signOut, useAuth, type AuthEvent } from "./auth";
+import { ChangedFiles, SideRail, useGitFolders, VIEWS, type ViewTab } from "./components/side-panel";
+import type { RevealTarget } from "./components/file-tree";
+import { FilesView } from "./components/work-area";
+import { SearchView, type SearchRequest } from "./components/search-view";
+import { settleUnsaved } from "./components/file-close-guard";
+import { documentsOf } from "./components/file-document";
+import { isInside, watchRoots } from "./components/file-watch";
 import { agentHost, forgetTab, serveAgents, started } from "./browser-agent";
 import { CustomizeLayout, VIEW_DEFAULTS, type LayoutOption, type ViewPrefs } from "./components/customize-layout";
-import { defaultViewer, DiffViewer, FileViewer, GoToFile, NewFolderDialog, ReferencesDialog, type References, type View } from "./components/viewers";
+import { defaultViewer, DiffViewer, FileViewer, GoToFile, NewFolderDialog, ReferencesDialog, type References } from "./components/viewers";
 import { browserClose, browserKeys, onShortcut, editorProjects, gitChangesDiff, openExternal, reveal, checkUpdate, installUpdate, type EditorProject } from "./api";
 import { openFileWindow } from "./file-window";
 import { desktopNotify } from "./notify";
@@ -51,7 +60,7 @@ import { BranchPicker, History as CommitHistory, Menu, SourceControl } from "./c
 import { Titlebar } from "./components/titlebar";
 import { ChatMarkdown, WorkerView, type Worker } from "./components/worker-view";
 import { ConversationTools } from "./components/markdown/conversation-tools";
-import { matchSkills, SkillMenu, SkillsContext, slashQuery, useSkills, type Skill } from "./components/skill-menu";
+import { SkillsContext, type Skill } from "./components/skill-menu";
 import {
   addSurface, closeSurface, reopenSurface, dropSurfaces, fixArea, openArea, placeArea, loadSaved, storeSaved, moveSurface, findPane, findSurface, loadLayouts, neighborPane, newPane, newSurface, newWorkspace, panes,
   replaceSurface, saveLayouts, setSizes, splitPane, togglePin, updatePane, type Layouts, type Pane, type Surface, type WorkspaceState,
@@ -67,8 +76,6 @@ const TerminalPanel = lazy(() => import("./components/terminal").then((m) => ({ 
 const TerminalSurface = lazy(() => import("./components/terminal").then((m) => ({ default: m.TerminalSurface })));
 
 type Model = { name: string; provider: string; efforts?: string[] };
-const SETTINGS_KEY = "wmux.settings";
-const defaults: AppSettings = { theme: "glass", mode: "system", showAgents: true, simulateLimit: false };
 const THEMES: { value: Theme; label: string }[] = [
   { value: "glass", label: "Liquid glass" }, { value: "minimal", label: "Minimalism" }, { value: "ai", label: "Terminal" },
 ];
@@ -80,21 +87,24 @@ const uid = (prefix: string) => `${prefix}${Date.now().toString(36)}${(counter++
 function useStore() {
   const [state, setState] = useState<State>(loadState);
   const ref = useRef(state);
+  /** The chats no longer fit in the storage of the app, so changes since the last save are only in memory. */
+  const [unsaved, setUnsaved] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => saveState(state), 500);
+    const timer = setTimeout(() => setUnsaved(!saveState(state)), 500);
     return () => clearTimeout(timer);
   }, [state]);
   useEffect(() => {
     const flush = () => saveState(ref.current);
     window.addEventListener("pagehide", flush);
-    return () => window.removeEventListener("pagehide", flush);
+    window.addEventListener("vmux-closing", flush);
+    return () => { window.removeEventListener("pagehide", flush); window.removeEventListener("vmux-closing", flush); };
   }, []);
   const dispatch = useCallback((action: Action) => {
     ref.current = reducer(ref.current, action);
     setState(ref.current);
     return ref.current;
   }, []);
-  return { state, ref, dispatch };
+  return { state, ref, dispatch, unsaved };
 }
 
 /** Reads a JSON preference. Bad data is copied to `<key>.bad` and the fallback is used, so startup never fails. */
@@ -108,6 +118,16 @@ function readPref<T>(key: string, fallback: T, ok: (v: unknown) => boolean): T {
 const isObj = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v);
 const isRecentList = (v: unknown) => Array.isArray(v) && v.every((r) => r && typeof r.path === "string" && typeof r.opened === "number");
 const isStrList = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
+
+/** Commands of the file editor in the palette; code-editor.tsx runs them. */
+const EDITOR_COMMANDS = [
+  ["symbols", "Go to symbol or line…", "Ctrl+Shift+O"], ["definitions", "Go to definition", "F12"], ["references", "Find references", "Shift+F12"], ["rename", "Rename symbol…", "F2"],
+  ["actions", "Quick fix…", "Ctrl+."], ["problems", "Problems", "Ctrl+Shift+M"], ["format", "Format file", "Shift+Alt+F"], ["find", "Find in file", "Ctrl+F"], ["replace", "Replace in file", "Ctrl+H"],
+  ["expand-selection", "Grow selection", "Shift+Alt+Right"], ["shrink-selection", "Shrink selection", "Shift+Alt+Left"], ["bracket", "Go to matching bracket", "Ctrl+Shift+\\"], ["comment", "Comment or uncomment lines", "Ctrl+/"], ["block-comment", "Block comment", "Shift+Alt+A"],
+  ["fold-all", "Fold all", "Ctrl+Alt+["], ["unfold-all", "Unfold all", "Ctrl+Alt+]"], ["sort-lines", "Sort lines A to Z", ""], ["sort-lines-down", "Sort lines Z to A", ""], ["unique-lines", "Remove repeated lines", ""], ["join-lines", "Join lines", ""], ["trim-lines", "Remove spaces at line ends", ""], ["uppercase", "Change to uppercase", ""], ["lowercase", "Change to lowercase", ""],
+  
+  ["ai", "Edit the selection with AI", "Alt+I"], ["chat", "Add selection to chat", "Ctrl+L"], ["next-change", "Next git change in file", "Alt+F5"], ["previous-change", "Previous git change in file", "Shift+Alt+F5"], ["language", "Change language of file…", ""], ["restart", "Restart language support", ""],
+] as const;
 
 export default function App() {
   // One motion feel for every component, library ones included: same ease-out, same reduced-motion rule.
@@ -134,13 +154,13 @@ function Workspace() {
   prefsRef.current = prefs;
   const [savedModel, setDraftModel] = useState(() => prefs.get<string>("agents.defaultModel"));
   // Settings load after the first render and may hold a name of an older version.
-  const draftModel = realModel(savedModel ?? "Opus 5.5");
+  const draftModel = realModel(savedModel ?? "Opus 5.6");
   /** The model of new tasks, kept for the next ones too. */
   const setDefaultModel = (model: string) => { setDraftModel(model); prefs.set("agents.defaultModel", model, "user"); };
   const [draftEffort, setDraftEffort] = useState<string | undefined>(() => localStorage.getItem("wmux.effort") || undefined);
-  useEffect(() => localStorage.setItem("wmux.effort", draftEffort ?? ""), [draftEffort]);
+  useEffect(() => keep("wmux.effort", draftEffort ?? ""), [draftEffort]);
   const [draftSandbox, setDraftSandbox] = useState(() => localStorage.getItem("wmux.sandbox") === "1");
-  useEffect(() => localStorage.setItem("wmux.sandbox", draftSandbox ? "1" : "0"), [draftSandbox]);
+  useEffect(() => keep("wmux.sandbox", draftSandbox ? "1" : "0"), [draftSandbox]);
   const [draftPermission, setDraftPermission] = useState(() => prefs.get<string>("agents.defaultPermission"));
   useEffect(() => { setDraftModel(prefs.get<string>("agents.defaultModel")); }, [prefs.values["agents.defaultModel"]]);
   const checkUpdates = prefs.get<boolean>("updates.check");
@@ -168,12 +188,13 @@ function Workspace() {
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
   const [settings, setSettings] = useSettings();
-  const { state, ref, dispatch } = useStore();
+  const { state, ref, dispatch, unsaved } = useStore();
+  useEffect(() => { if (unsaved) toast({ title: "Chats can't be saved", body: "The storage for chats is full. Delete old tasks to make room; until then new messages are lost when Vmux closes.", tone: "error" }); }, [unsaved]);
   const [meta, setMeta] = useState<{ models: Model[]; permissions: string[] }>({ models: [], permissions: [] });
   const [recent, setRecent] = useState<Recent[]>(() => readPref<Recent[]>("wmux.recent", [], isRecentList));
   const [sessions, setSessions] = useState<Record<string, Session[]>>({});
   const [view, setView] = useState<ViewPrefs>(() => ({ ...VIEW_DEFAULTS, ...Object.fromEntries(Object.entries(readPref<Record<string, unknown>>("wmux.view", {}, isObj)).filter(([k, v]) => typeof v === typeof (VIEW_DEFAULTS as unknown as Record<string, unknown>)[k])), zen: false }));
-  useEffect(() => localStorage.setItem("wmux.view", JSON.stringify(view)), [view]);
+  useEffect(() => keep("wmux.view", JSON.stringify(view)), [view]);
   const viewRef = useRef(view);
   viewRef.current = view;
   const [layoutOpen, setLayoutOpen] = useState(false);
@@ -181,9 +202,11 @@ function Workspace() {
   const [revealTarget, setRevealTarget] = useState<RevealTarget>();
   const [refs, setRefs] = useState<References | null>(null);
   const [gotoOpen, setGotoOpen] = useState(false);
+  const [symbolsOpen, setSymbolsOpen] = useState(false);
+  const [searchRequest, setSearchRequest] = useState<SearchRequest>();
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const commitWaiters = useRef(new Map<string, (event: { text: string; error?: string }) => void>());
-  useEffect(() => localStorage.setItem("wmux.recent", JSON.stringify(recent)), [recent]);
+  useEffect(() => keep("wmux.recent", JSON.stringify(recent)), [recent]);
   // Folders from other editors join the recent ones. They are read at start and not saved here.
   const [editorRecent, setEditorRecent] = useState<EditorProject[]>([]);
   useEffect(() => { editorProjects().then((list) => setEditorRecent(list ?? [])).catch(() => {}); }, []);
@@ -194,7 +217,7 @@ function Workspace() {
   const [layouts, setLayouts] = useState<Layouts>(() => {
     const restored = prefs.get<boolean>("workspace.restore") === false ? { workspaces: [], active: null } : loadLayouts();
     const last = restored.workspaces.find((w) => w.id === restored.active);
-    if (last && !localStorage.getItem("wmux.lastFolder")) localStorage.setItem("wmux.lastFolder", workspaceFolder(last));
+    if (last && !localStorage.getItem("wmux.lastFolder")) keep("wmux.lastFolder", workspaceFolder(last));
     // Keep every saved tab and split, but wait for a click before mounting an editor.
     return { ...restored, active: null, workspaces: restored.workspaces.map((w) => ({ ...w, root: panes(w.root).reduce((root, pane) => {
       const active = pane.surfaces.find((s) => s.id === pane.active);
@@ -217,13 +240,13 @@ function Workspace() {
   const homeWorkspaces = [...workspaceHistory.map((o) => layouts.workspaces.find((w) => w.id === o.id) ?? o), ...layouts.workspaces, ...saved]
     .filter((w, i, list) => list.findIndex((x) => x.id === w.id) === i);
   const [homeFolder, setHomeFolder] = useState(() => localStorage.getItem("wmux.lastFolder") || recent[0]?.path || (layouts.workspaces[0] ? workspaceFolder(layouts.workspaces[0]) : ""));
-  const selectHomeFolder = (path: string) => { setHomeFolder(path); localStorage.setItem("wmux.lastFolder", path); };
+  const selectHomeFolder = (path: string) => { setHomeFolder(path); keep("wmux.lastFolder", path); };
   useEffect(() => {
     setWorkspaceHistory((old) => {
       const active = layouts.workspaces.find((w) => w.id === layouts.active);
       const list = [...(active ? [active] : []), ...old.map((o) => layouts.workspaces.find((w) => w.id === o.id) ?? o), ...layouts.workspaces]
         .filter((w, i, all) => all.findIndex((x) => x.id === w.id) === i);
-      localStorage.setItem("wmux.recentWorkspaces", JSON.stringify(list));
+      keep("wmux.recentWorkspaces", JSON.stringify(list));
       return list;
     });
   }, [layouts]);
@@ -231,14 +254,14 @@ function Workspace() {
   const keepSaved = useCallback((change: (list: WorkspaceState[]) => WorkspaceState[]) => {
     savedRef.current = change(savedRef.current);
     setSaved(savedRef.current);
-    storeSaved(savedRef.current);
+    try { storeSaved(savedRef.current); } catch { /* Storage full: kept for this window. */ }
   }, []);
   const remember = useCallback((open: WorkspaceState[]) => {
     const list = open.filter((w) => w.saved);
     if (list.length) keepSaved((old) => [...old.map((o) => list.find((w) => w.id === o.id) ?? o), ...list.filter((w) => !old.some((o) => o.id === w.id))]);
   }, [keepSaved]);
   useEffect(() => {
-    const timer = setTimeout(() => { saveLayouts(layouts); remember(layouts.workspaces); }, 300);
+    const timer = setTimeout(() => { try { saveLayouts(layouts); } catch { /* Storage full: the last saved layout stays. */ } remember(layouts.workspaces); }, 300);
     return () => clearTimeout(timer);
   }, [layouts]);
   const ws = layouts.workspaces.find((w) => w.id === layouts.active);
@@ -281,11 +304,12 @@ function Workspace() {
     for (const folder of opened?.folders ?? [path]) send({ op: "sessions", folder });
   }, [setL]);
   const goHome = useCallback(() => setL((l) => ({ ...l, active: null })), [setL]);
-  const closeWorkspace = (id: string) => {
-    const w = layoutsRef.current.workspaces.find((x) => x.id === id);
+  const closeWorkspace = async (id: string) => {
+    let w = layoutsRef.current.workspaces.find((x) => x.id === id);
     if (!w) return;
-    const unsaved = panes(w.root).flatMap((p) => p.surfaces).filter((x) => x.kind === "file" && isDirty(fullPath(x.path, surfaceFolder(w, x)))).length;
-    if (unsaved && !confirm(`${wsName(w)} has ${unsaved} ${unsaved === 1 ? "file" : "files"} with unsaved changes. Close it and lose them?`)) return;
+    if (!await settleUnsaved(unsavedIn(w, panes(w.root).flatMap((p) => p.surfaces)))) return;
+    w = layoutsRef.current.workspaces.find((x) => x.id === id);
+    if (!w) return;
     remember([w]);
     setL((l) => {
       const workspaces = l.workspaces.filter((x) => x.id !== id);
@@ -307,7 +331,7 @@ function Workspace() {
     const path = workspaceFolder(w);
     if (path) {
       selectHomeFolder(path);
-      setRecent((list) => [{ path, opened: Date.now() }, ...list.filter((r) => !samePath(r.path, path))]);
+      setRecent((list) => [{ path, opened: Date.now() }, ...list.filter((r) => !samePath(r.path, path))].slice(0, 20));
     }
   };
   const newHomeWorkspace = async () => {
@@ -379,8 +403,8 @@ function Workspace() {
     const id = layouts.active ?? "", old = readPref<Record<string, { width?: number }>>("wmux.agentSide", {}, isObj)[id];
     return { height: dock[id]?.height, width: dock[id]?.width, agents: old?.width };
   })(), isObj));
-  useEffect(() => localStorage.setItem("wmux.panelSize", JSON.stringify(panelSize)), [panelSize]);
-  useEffect(() => localStorage.setItem("wmux.dock", JSON.stringify(dock)), [dock]);
+  useEffect(() => keep("wmux.panelSize", JSON.stringify(panelSize)), [panelSize]);
+  useEffect(() => keep("wmux.dock", JSON.stringify(dock)), [dock]);
   // A panel is mounted (and its shells started) only once it has been open in this run: a closed panel costs nothing.
   const [dockUsed, setDockUsed] = useState<Record<string, true>>({});
   useEffect(() => {
@@ -449,7 +473,7 @@ function Workspace() {
   const [workers, setWorkers] = useState<Record<string, Worker>>({});
   // Right sidebar per workspace, full height like an editor's secondary sidebar: delegated workers as tabs.
   const [agentSide, setAgentSide] = useState<Record<string, { ids: string[]; active: string; open: boolean; width: number }>>(() => readPref("wmux.agentSide", {}, isObj));
-  useEffect(() => localStorage.setItem("wmux.agentSide", JSON.stringify(agentSide)), [agentSide]);
+  useEffect(() => keep("wmux.agentSide", JSON.stringify(agentSide)), [agentSide]);
   const openWorker = (id: string) => {
     const wsId = layoutsRef.current.active;
     if (!wsId) return;
@@ -465,7 +489,7 @@ function Workspace() {
   };
   const [skillsByFolder, setSkillsByFolder] = useState<Record<string, Skill[]>>({});
   const [claudeCommands, setClaudeCommands] = useState<string[]>(() => readPref<string[]>("wmux.claudeCommands", [], isStrList));
-  useEffect(() => localStorage.setItem("wmux.claudeCommands", JSON.stringify(claudeCommands)), [claudeCommands]);
+  useEffect(() => keep("wmux.claudeCommands", JSON.stringify(claudeCommands)), [claudeCommands]);
   // Extra folders for the next thread, per main folder.
   const [draftDirs, setDraftDirs] = useState<Record<string, string[]>>({});
 
@@ -486,7 +510,7 @@ function Workspace() {
       prompt = prompt.replace(/(^|\n)\/([\w:.-]+)/g, (all, lead, name) => { const k = skillsRef.current(task.folder).find((x) => x.name === name); return k ? `${lead}$${k.codexName ?? name}` : all; });
     }
     send({
-      op: "run", id: task.id, model: task.model, permission: task.permission, sandbox: !!task.sandbox, folder: task.folder,
+      op: "run", id: task.id, title: task.title, ...(task.parentId ? { parent: task.parentId } : {}), model: task.model, permission: task.permission, sandbox: !!task.sandbox, folder: task.folder,
       effort: carryEffort(task.effort, meta.models.find((m) => m.name === task.model)?.efforts ?? []) ?? "",
       prompt, browser: true, delegation: !task.parentId, ...(task.dirs?.length ? { dirs: task.dirs } : {}),
       ...(task.resume && !task.conversation.length ? { resume: task.resume } : {}),
@@ -526,6 +550,7 @@ function Workspace() {
       }
       if (["auth", "login", "login_link", "login_problem", "logout"].includes(String(loose.kind))) onAuthEvent(loose as unknown as AuthEvent);
       if (loose.kind === "asked") window.dispatchEvent(new CustomEvent("wmux:asked", { detail: loose }));
+      if (loose.kind === "restored") window.dispatchEvent(new CustomEvent("wmux:restored", { detail: loose }));
       if (loose.kind === "attached") window.dispatchEvent(new CustomEvent("wmux:attached", { detail: loose }));
       if (loose.kind === "agents") setAgentsInfo({ agents: loose.agents, npm: loose.npm });
       // Claude reports its real skill and command names when a turn starts; add any the folder scan missed.
@@ -664,7 +689,7 @@ function Workspace() {
     launchFolder().then((path) => {
       if (!path) return;
       selectHomeFolder(path);
-      setRecent((list) => [{ path, opened: Date.now() }, ...list.filter((r) => !samePath(r.path, path))]);
+      setRecent((list) => [{ path, opened: Date.now() }, ...list.filter((r) => !samePath(r.path, path))].slice(0, 20));
     });
     for (const w of layoutsRef.current.workspaces) for (const folder of w.folders) {
       send({ op: "sessions", folder }); send({ op: "skills", folder });
@@ -673,14 +698,15 @@ function Workspace() {
   const skillsFor = useCallback((folder: string) => {
     const scanned = skillsByFolder[folder] ?? [];
     const known = new Set(scanned.map((k) => k.name));
-    const extra: Skill[] = claudeCommands.filter((n) => !known.has(n) && n !== "compact")
+    const extra: Skill[] = claudeCommands.filter((n) => !known.has(n) && n !== "compact" && n !== "rewind" && n !== "undo")
       .filter((n) => !["login", "logout"].includes(n))
       .map((name) => ({ name, description: "Claude Code command", scope: "user", providers: ["Claude Code"], kind: "command", builtIn: true }));
     const wmux: Skill[] = [{ name: "model", description: "Switch this task's model, for example /model sonnet. Handled by Vmux for both agents.", scope: "user", providers: ["Vmux"], kind: "command", builtIn: true },
       { name: "login", description: "Sign in to Claude or Codex, for example /login codex. Without a name: the provider of this task's model.", scope: "user", providers: ["Vmux"], kind: "command", builtIn: true },
       { name: "logout", description: "Sign Vmux out of Claude or Codex. Your terminal login stays.", scope: "user", providers: ["Vmux"], kind: "command", builtIn: true },
       { name: "account", description: "Show and change the signed-in accounts in Settings.", scope: "user", providers: ["Vmux"], kind: "command", submit: true },
-      { name: "compact", description: "Replace the earlier conversation with a summary. Handled by Vmux for both agents.", scope: "user", providers: ["Vmux"], kind: "command", submit: true }];
+      { name: "compact", description: "Replace the earlier conversation with a summary. Handled by Vmux for both agents.", scope: "user", providers: ["Vmux"], kind: "command", submit: true },
+      { name: "rewind", description: "Go back to an earlier message, with or without the files. Also Escape twice in an empty message box.", scope: "user", providers: ["Vmux"], kind: "command", submit: true }];
     for (const m of meta.models) wmux.push({ name: `model ${m.name}`, description: "", scope: "user", providers: [m.provider], kind: "command", submit: true, efforts: m.efforts });
     return [...wmux, ...scanned, ...extra];
   }, [skillsByFolder, claudeCommands, meta.models]);
@@ -734,7 +760,7 @@ function Workspace() {
     return event.text;
   };
   useEffect(() => {
-    document.title = ws ? `${wsName(ws)} · Vmux` : "Vmux";
+    document.title = ws ? `${wsName(ws)} - Vmux` : "Vmux";
     prefs.setFolder(folder);
     send({ op: "skills", folder });
   }, [ws?.id, ws?.name, folder]);
@@ -753,7 +779,7 @@ function Workspace() {
       selectTask(existing.id);
       return;
     }
-    const model = providerOf(draftModel, meta.models) === session.provider ? draftModel : session.provider === "Codex" ? "Sol 6.2" : "Opus 5.5";
+    const model = providerOf(draftModel, meta.models) === session.provider ? draftModel : session.provider === "Codex" ? "Sol 6.2" : "Opus 5.6";
     const task = newTask({
       id: uid("t"), title: session.title, folder: path, model, permission: draftPermission, sandbox: draftSandbox, effort: draftEffort,
       showAgents: settings.showAgents, resume: { provider: session.provider, id: session.id },
@@ -762,6 +788,7 @@ function Workspace() {
     dispatch({ type: "add", task, select: true });
     dispatch({ type: "patch", id: task.id, patch: { messages: [{ id: Date.now(), role: "system",
       text: `Continuing ${session.provider} session "${session.title}". Send a message to pick it up. Choose another model to carry it over to that provider.` }] } });
+    send({ op: "history", id: task.id, provider: session.provider, session: session.id, folder: path });
     updateFolderWs(path, (w) => ({ ...w, lastFolder: path, root: replaceSurface(w.root, surfaceId, newSurface.task(task.id)) }), surfaceId);
   };
 
@@ -779,7 +806,7 @@ function Workspace() {
       // Any other model ID the provider knows.
       ?? (/^(claude|gpt|codex)-[\w.[\]-]+$/.test(want) ? want : undefined) : undefined;
     const effort = effortWord === null ? null : carryEffort(effortWord, meta.models.find((m) => m.name === model)?.efforts ?? []);
-    return { model, effort, note: model ? `Model set to ${model}${effort ? ` · ${EFFORT[effort]?.[0] ?? effort}` : ""}, also for new tasks` : `${want ? `No model matches "${match[1]}". ` : ""}Type /model and a name: ${names.join(", ")}` };
+    return { model, effort, note: model ? `Model set to ${model}${effort ? `, ${EFFORT[effort]?.[0] ?? effort}` : ""}, also for new tasks` : `${want ? `No model matches "${match[1]}". ` : ""}Type /model and a name: ${names.join(", ")}` };
   };
 
   /** "/login", "/logout" and "/account", for either provider. Null when the text is something else. */
@@ -867,9 +894,11 @@ function Workspace() {
     if (account) { dispatch({ type: "note", id: task.id, text: account }); return; }
     if (text.trim() === "/clear") {
       if (task.status === "running" || task.status === "attention") { dispatch({ type: "note", id: task.id, text: "Stop the agent before clearing the chat." }); return; }
-      if (!window.confirm("Clear this chat? The conversation will be removed.")) return;
-      send({ op: "close", id: task.id });
-      dispatch({ type: "cleared", id: task.id });
+      void askFirst({ title: "Clear this chat?", body: "The conversation will be removed.", action: "Clear chat", danger: true }).then((yes) => {
+        if (!yes) return;
+        send({ op: "close", id: task.id });
+        dispatch({ type: "cleared", id: task.id });
+      });
       return;
     }
     const command = modelCommand(text);
@@ -928,18 +957,33 @@ function Workspace() {
     return { ...w, root: splitPane(w.root, w.focused, dir, pane), focused: pane.id };
   });
   /** Pinned tabs close only when asked for directly (force), not by Ctrl+W, middle click or Close All. */
-  const closeTab = (paneId: string, surfaceId: string, id?: string, force = false) => {
+  /** Unsaved files that only these tabs show. */
+  const unsavedIn = (w: WorkspaceState, closing: Surface[]) => {
+    const shown = (x: WorkspaceState, s: Surface) => (s.kind === "file" ? fullPath(s.path, surfaceFolder(x, s)).toLowerCase() : "");
+    const kept = new Set(layoutsRef.current.workspaces.flatMap((x) => panes(x.root).flatMap((p) => p.surfaces.filter((s) => !closing.includes(s)).map((s) => shown(x, s)))));
+    return closing.flatMap((s) => { const path = shown(w, s); return path && !kept.has(path) ? documentsOf(path).filter((doc) => doc.dirty) : []; });
+  };
+  const closeTab = (paneId: string, surfaceId: string, id?: string, force = false) => { void closeTabs(paneId, [surfaceId], id, force); };
+  const closeTabs = async (paneId: string, ids: string[], id?: string, force = false) => {
     const w = layoutsRef.current.workspaces.find((x) => x.id === (id ?? layoutsRef.current.active));
-    const s = w && findPane(w.root, paneId)?.surfaces.find((x) => x.id === surfaceId);
-    if (s?.pinned && !force) return;
-    if (w && s?.kind === "file" && isDirty(fullPath(s.path, surfaceFolder(w, s)))
-      && !confirm(`${s.path.split(/[\\/]/).pop()} has unsaved changes. Close it and lose them?`)) return;
-    const task = s?.kind === "task" ? state.tasks[s.taskId] : undefined;
-    if (task?.status === "running" && prefs.get<boolean>("workspace.confirmCloseRunning")
-      && !confirm(`"${task.title}" is still running. Close its tab? The agent keeps working.`)) return;
+    const list = w ? (findPane(w.root, paneId)?.surfaces ?? []).filter((x) => ids.includes(x.id) && (force || !x.pinned)) : [];
+    if (!w || !list.length) return;
+    const unsaved = unsavedIn(w, list);
+    // No wait without unsaved files, so the tab closes at once.
+    if (unsaved.length && !await settleUnsaved(unsaved)) return;
+    for (const s of list) await closeOne(paneId, s, w.id);
+  };
+  const closeOne = async (paneId: string, s: Surface, id: string) => {
+    const surfaceId = s.id;
+    const read = () => (s.kind === "task" ? ref.current.tasks[s.taskId] : undefined);
+    const asked = read();
+    if (asked?.status === "running" && prefs.get<boolean>("workspace.confirmCloseRunning")
+      && !await askFirst({ title: "Close this tab?", body: `"${asked.title}" is still running. The agent keeps working after its tab closes.`, action: "Close tab" })) return;
+    // It may have finished while the question was open.
+    const task = read();
     updateWs((x) => closeSurface(x, paneId, surfaceId), id);
-    // A closed chat ends its live provider process; a running one finishes its turn first.
-    if (task && task.status !== "running" && task.status !== "attention") send({ op: "close", id: task.id });
+    // A closed chat ends its live provider process; the engine lets a running one finish its turn first.
+    if (task) send({ op: "close", id: task.id });
   };
   /** Finds a work area view wherever it is now. */
   const isView = (tab: ViewTab) => (s: Surface) => (tab === "browser" ? s.kind === "browser" : s.kind === "side" && s.tab === tab);
@@ -1013,8 +1057,10 @@ function Workspace() {
       "-",
       { label: isFolder ? "Add Folder to Chat" : "Add File to Chat", run: () => addToChat(/\s/.test(reference) ? `@"${reference}"` : `@${reference}`) },
       { label: "Reveal in File Explorer", hint: isFolder ? undefined : bindingKeys("reveal-path").join(" / "), run: () => { reveal(full).catch((e) => toast({ title: "Could not open File Explorer", body: String(e), tone: "error" })); } },
-      ...(isFolder ? [] : [
-        { label: "Reveal in Explorer View", run: () => {
+      ...(isFolder ? [
+        { label: "Find in Folder…", run: () => { openView("search"); setSearchRequest({ n: Date.now(), include: relative === full ? "" : relative.replace(/\\/g, "/") }); } },
+      ] : [
+        { label: "Reveal in Files", run: () => {
           openView("files");
           setRevealTarget({ path: full, n: Date.now() });
         } },
@@ -1027,6 +1073,33 @@ function Workspace() {
       ]),
     ];
   };
+  // Trees, open files, git and language services hear about changes in every open folder.
+  const watched = JSON.stringify(layouts.workspaces.flatMap((w) => w.folders));
+  useEffect(() => watchRoots(JSON.parse(watched)), [watched]);
+  // Files renamed, moved or deleted in the tree take their tabs with them.
+  useEffect(() => {
+    const change = (fix: (s: Surface, full: string) => Surface | null) => setL((l) => ({ ...l, workspaces: l.workspaces.map((w) => {
+      let next = w;
+      for (const pane of panes(w.root)) for (const s of pane.surfaces) {
+        if (s.kind !== "file" && !(s.kind === "diff" && !s.revision)) continue;
+        const made = fix(s, fullPath(s.path, surfaceFolder(w, s)));
+        if (made === s) continue;
+        next = made ? { ...next, root: replaceSurface(next.root, s.id, made) } : { ...closeSurface(next, pane.id, s.id), closed: next.closed };
+      }
+      return next === w ? w : fixArea(next);
+    }) }));
+    const moved = (e: Event) => {
+      const { from, to, root } = (e as CustomEvent<{ from: string; to: string; root: string }>).detail;
+      change((s, full) => s.kind === "file" && isInside(full, from) ? { ...s, path: to + full.slice(from.length), folder: root } : s);
+    };
+    const deleted = (e: Event) => {
+      const { path } = (e as CustomEvent<{ path: string }>).detail;
+      change((s, full) => isInside(full, path) && !isDirty(full) ? null : s);
+    };
+    window.addEventListener("wmux:file-moved", moved);
+    window.addEventListener("wmux:file-deleted", deleted);
+    return () => { window.removeEventListener("wmux:file-moved", moved); window.removeEventListener("wmux:file-deleted", deleted); };
+  }, [setL]);
   // Ctrl+click on a file link in the editor.
   useEffect(() => {
     const open = (e: Event) => {
@@ -1036,6 +1109,29 @@ function Workspace() {
     window.addEventListener("wmux:open-file", open);
     return () => window.removeEventListener("wmux:open-file", open);
   }, [show]);
+  // Requests from the file editor: text for the chat, a search, a command for a terminal.
+  const fromEditor = useRef({ chat: (_: { path: string; folder: string; after: string } | { text: string }) => {}, search: (_: { text: string }) => {}, terminal: (_: { command: string; name: string; folder: string }) => {} });
+  fromEditor.current = {
+    chat: (from) => {
+      if ("text" in from) { addToChat(from.text); return; }
+      const { path, folder, after } = from;
+      const base = folder.replace(/\//g, "\\").replace(/\\+$/, "") + "\\", full = fullPath(path, folder);
+      const inside = ws?.folders.length === 1 && full.toLowerCase().startsWith(base.toLowerCase());
+      addToChat(`${mention(inside ? full.slice(base.length) : full)}${after ? ` ${after}` : ""}`);
+    },
+    search: ({ text }) => { openView("search"); setSearchRequest({ n: Date.now(), text }); },
+    terminal: ({ command, name, folder }) => updateWs((x) => ({ ...x, root: addSurface(x.root, x.focused, newSurface.terminal(command, name, undefined, undefined, folder)) })),
+  };
+  useEffect(() => {
+    const on = { "wmux:add-to-chat": (e: Event) => fromEditor.current.chat((e as CustomEvent).detail), "wmux:search": (e: Event) => fromEditor.current.search((e as CustomEvent).detail), "wmux:run-in-terminal": (e: Event) => fromEditor.current.terminal((e as CustomEvent).detail) };
+    for (const [name, run] of Object.entries(on)) window.addEventListener(name, run);
+    return () => { for (const [name, run] of Object.entries(on)) window.removeEventListener(name, run); };
+  }, []);
+  /** Opens a file of the workspace, or shows its tab, at a line. */
+  const openAt = (path: string, folder: string, line?: number, column?: number) => {
+    show((s) => s.kind === "file" && samePath(fullPath(s.path, s.folder ?? folder), path), () => ({ ...newSurface.file(path), folder }));
+    jumpTo(path, line ? { line, column } : { focus: true });
+  };
   /** Settings open as a tab in the focused pane, or over the home page when no folder is open. */
   const openSettings = (page?: PageId) => {
     if (!layoutsRef.current.active) { setHomeSettings(page ?? "appearance"); return; }
@@ -1125,6 +1221,17 @@ function Workspace() {
     else if (!ws) return;
     else if (id === "area") toggleArea();
     else if (id === "goto") setGotoOpen(true);
+    else if (id === "goto-symbol") setSymbolsOpen(true);
+    else if (id === "nav-back" || id === "nav-forward") {
+      const place = movePlace(id === "nav-back" ? -1 : 1);
+      if (place) openAt(place.path, place.folder, place.line, place.column);
+    }
+    else if (id === "view-search") {
+      // The selected word or line is what to look for.
+      const picked = window.getSelection()?.toString().trim() ?? "";
+      openView("search");
+      if (picked && picked.length <= 200 && !picked.includes("\n")) setSearchRequest({ n: Date.now(), text: picked });
+    }
     else if (id === "copy-path" || id === "reveal-path") {
       const pane = findPane(ws.root, ws.focused);
       const surface = pane?.surfaces.find((x) => x.id === pane.active);
@@ -1195,7 +1302,7 @@ function Workspace() {
       if ((e.target as HTMLElement | null)?.closest?.("[data-shortcut-recorder]")) return;
       const id = bindingCommand(e)?.id;
       const terminal = !!(e.target as HTMLElement | null)?.closest?.(".terminal-host");
-      if (id && (terminal ? terminalPasses(e, id) : id.startsWith("zoom-") || id.startsWith("terminal") || id.startsWith("view-") || id.startsWith("tab-"))) {
+      if (id && (terminal ? terminalPasses(e, id) : id.startsWith("zoom-") || id.startsWith("terminal") || id.startsWith("view-") || id.startsWith("tab-") || id.startsWith("nav-"))) {
         e.stopImmediatePropagation(); keys.current(e);
       }
     };
@@ -1228,11 +1335,11 @@ function Workspace() {
       return { title: t.title, icon: <StatusDot outcome={t.outcome} status={t.status} />, attention: t.status === "attention" || t.status === "paused" };
     }
     if (s.kind === "start") return { title: "New task" };
-    if (s.kind === "terminal") return { title: (s.title ?? "Terminal") + (termAlerts[s.id]?.body ? ` · ${termAlerts[s.id].body}` : ""), attention: !!termAlerts[s.id] };
+    if (s.kind === "terminal") return { title: (s.title ?? "Terminal") + (termAlerts[s.id]?.body ? `: ${termAlerts[s.id].body}` : ""), attention: !!termAlerts[s.id] };
     if (s.kind === "settings") return { title: "Settings", icon: <Settings className="size-3" /> };
     if (s.kind === "worker") {
       const wk = workers[s.workerId];
-      return { title: wk ? `${wk.meta.provider === "codex" ? "Codex" : "Claude"} worker · ${wk.meta.model}` : "Worker", icon: <StatusDot status={!wk?.status ? "running" : wk.status.status === "done" ? "done" : "error"} /> };
+      return { title: wk ? `${wk.meta.provider === "codex" ? "Codex" : "Claude"} worker, ${wk.meta.model}` : "Worker", icon: <StatusDot status={!wk?.status ? "running" : wk.status.status === "done" ? "done" : "error"} /> };
     }
     if (s.kind === "side") return { title: VIEWS.find((v) => v.id === s.tab)?.label ?? "View", icon: <span className="flex [&>svg]:size-3">{VIEWS.find((v) => v.id === s.tab)?.icon}</span>, badge: s.tab === "changes" ? w.folders.reduce((n, root) => n + (gitFor(root).status?.changes.length ?? 0), 0) : undefined };
     if (s.kind === "browser") return { title: s.title || s.url || "Browser" };
@@ -1265,7 +1372,7 @@ function Workspace() {
     onClose: (paneId, surfaceId) => closeTab(paneId, surfaceId, w.id),
     menu: (pane, s) => {
       const at = pane.surfaces.findIndex((x) => x.id === s.id);
-      const close = (list: Surface[], force = false) => list.forEach((x) => closeTab(pane.id, x.id, w.id, force));
+      const close = (list: Surface[], force = false) => { void closeTabs(pane.id, list.map((x) => x.id), w.id, force); };
       const saved = pane.surfaces.filter((x) => !x.pinned && (x.kind === "diff" || (x.kind === "file" && !isDirty(fullPath(x.path, surfaceFolder(w, x))))));
       // A file or diff opens a second copy in the new pane; other tabs hold live state, so they move.
       const copy = s.kind === "file" ? () => ({ ...newSurface.file(s.path), folder: surfaceFolder(w, s) }) : s.kind === "diff" ? () => ({ ...newSurface.diff(s.path, s.staged), folder: surfaceFolder(w, s), ...(s.revision ? { revision: s.revision } : {}) } as Surface) : null;
@@ -1289,7 +1396,7 @@ function Workspace() {
         if (s.kind !== "file") return;
         const full = fullPath(s.path, surfaceFolder(w, s)), now = s.viewer ?? defaultViewer(s.path);
         const use = (viewer: "text" | "edit" | "image") => {
-          if (viewer === now || (isDirty(full) && !confirm("This file has unsaved changes. Reopen it and lose them?"))) return;
+          if (viewer === now) return;
           updateWs((x) => ({ ...x, root: replaceSurface(x.root, s.id, { ...s, viewer }) }), w.id);
         };
         const item = (viewer: "text" | "edit" | "image", label: string) => ({ label, hint: viewer === now ? "Current" : undefined, run: () => use(viewer) });
@@ -1298,8 +1405,8 @@ function Workspace() {
           item("edit", /\.(md|markdown|mdx)$/i.test(s.path) ? "Markdown Editor" : "Text Editor"),
           ...(defaultViewer(s.path) === "image" ? [item("image", "Image Viewer")] : []),
           "-",
-          { label: "Default Windows App", run: () => {
-            if (/\.(exe|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msc|scr|pif|lnk|url|reg|hta|jar|py|pyw|cpl)$/i.test(full) && !confirm(`Windows may run ${full} instead of showing it. Open it anyway?`)) return;
+          { label: "Default Windows App", run: async () => {
+            if (/\.(exe|com|bat|cmd|ps1|vbs|vbe|js|jse|wsf|wsh|msi|msc|scr|pif|lnk|url|reg|hta|jar|py|pyw|cpl)$/i.test(full) && !await askFirst({ title: "Open this file in Windows?", body: `Windows may run ${full} instead of showing it.`, action: "Open" })) return;
             openExternal(full).catch((error) => toast({ title: "Could not open the file", body: String(error), tone: "error" }));
           } },
         ]);
@@ -1426,10 +1533,10 @@ function Workspace() {
         from={(() => { const id = workers[s.workerId]?.meta.parentTask; const t = id ? state.tasks[id] : undefined; return t ? { title: t.title, open: () => selectTask(t.id) } : undefined; })()}
         onReply={(text) => send({ op: "worker_reply", worker: s.workerId, text })} />;
       if (s.kind === "side") {
-        if (s.tab === "search") return <SearchView folders={w.folders} visible={visible} onOpen={(path, line) => {
+        if (s.tab === "search") return <SearchView folders={w.folders} visible={visible} request={w.id === layouts.active ? searchRequest : undefined} onOpen={(path, line, column) => {
           const full = fullPath(path, fileFolder(w, path));
           show((x) => x.kind === "file" && fullPath(x.path, surfaceFolder(w, x)).toLowerCase() === full.toLowerCase(), () => ({ ...newSurface.file(full), folder: fileFolder(w, path) }));
-          jumpTo(full, { line });
+          jumpTo(full, { line, column });
         }} />;
         return (
           <div className="min-h-0 flex-1 overflow-auto">
@@ -1473,13 +1580,25 @@ function Workspace() {
           onStop={() => stopTask(task.id)}
           onCompact={() => compact(task)}
           onEdit={(message, text) => editMessage(task, message, text)}
+          state={state}
+          onBackTo={(went) => { if (ref.current.tasks[task.id]?.status !== "running") dispatch({ type: "back", id: task.id, ...went }); }}
+          onProblem={(title) => toast({ title, tone: "error" })}
+          onUndoBack={async () => {
+            const back = ref.current.tasks[task.id]?.back;
+            if (!back) return;
+            try {
+              const done = await restoreFiles(task.id, back.undo.map((review) => ({ review })));
+              const left = done.files.filter((f) => f.state === "changed" || f.state === "failed").map((f) => f.path.split("\\").pop());
+              if (left.length || done.missing) toast({ title: "Some files stay as they are", body: left.length ? `Changed since: ${left.join(", ")}` : "Their copies are gone.", tone: "attention" });
+              dispatch({ type: "forward", id: task.id });
+            } catch (e) { toast({ title: "Could not undo", body: e instanceof Error ? e.message : String(e), tone: "error" }); }
+          }}
           onVersion={(message, at) => dispatch({ type: "version", id: task.id, message, at })}
           onSendNow={(queued) => {
             dispatch({ type: "patch", id: task.id, patch: { queued: [queued, ...task.queued.filter((q) => q.id !== queued.id)] } });
             if (task.status === "running" || task.status === "attention") { sendNow.current.add(task.id); stopTask(task.id); } else sendQueued(task.id);
           }}
           onPatch={(patch) => dispatch({ type: "patch", id: task.id, patch })}
-          onReviewApproval={() => setApprovalFor(task.id)}
           onDecide={(allow) => decide(task, allow)}
           onContinue={(model) => continueWith(task, model)}
           onBack={() => task.parentId && selectTask(task.parentId)}
@@ -1491,7 +1610,7 @@ function Workspace() {
                 onClick={() => openWorker(wk.id)}
                 className="interactive flex items-center gap-1 rounded-md border line px-2 py-0.5 text-tiny text-muted-foreground hover:bg-accent hover:text-foreground">
                 <StatusDot status={!wk.status ? "running" : wk.status.status === "done" ? "done" : "error"} />
-                {wk.meta.provider === "codex" ? "Codex" : "Claude"} · {wk.meta.model}
+                {wk.meta.provider === "codex" ? "Codex" : "Claude"}, {wk.meta.model}
               </button>
             ))}
             {!task.parentId && task.agentIds.length > 0 ? (
@@ -1521,6 +1640,8 @@ function Workspace() {
     { group: "Modes", label: "Zen mode: only chats and terminal", on: view.zen, run: () => setView((v) => ({ ...v, zen: !v.zen })) },
     { group: "Modes", label: "Full screen", keys: bindingKeys("fullscreen").join(" / "), on: fullscreen, run: () => { toggleFullscreen(); } },
   ];
+  const focusedPane = ws && findPane(ws.root, ws.focused);
+  const activeFile = focusedPane?.surfaces.find((s) => s.id === focusedPane.active)?.kind === "file";
   const commands: Command[] = [
     { id: "open", label: "Open folder…", group: "Actions", hint: "Ctrl+O", icon: <FolderOpen className="size-4" />, run: chooseFolder },
     { id: "newfolder", label: "New folder…", group: "Actions", hint: "Ctrl+Shift+N", icon: <FolderPlus className="size-4" />, run: () => setNewFolderOpen(true) },
@@ -1531,9 +1652,15 @@ function Workspace() {
       { id: "split-down", label: "Split down", group: "Panes", hint: "Ctrl+Shift+D", icon: <Rows2 className="size-4" />, run: () => split("col") },
       { id: "zoom", label: "Toggle pane zoom", group: "Panes", hint: "Ctrl+Shift+Enter", icon: <Maximize2 className="size-4" />, run: () => updateWs((w) => ({ ...w, zoomed: w.zoomed ? undefined : w.focused })) },
       { id: "goto", label: "Go to file…", group: "Actions", hint: "Ctrl+E", icon: <FileSearch className="size-4" />, run: () => setGotoOpen(true) },
+      { id: "goto-symbol", label: "Go to symbol in folder…", group: "Actions", hint: "Ctrl+Alt+O", icon: <FileSearch className="size-4" />, run: () => setSymbolsOpen(true) },
       { id: "terminal", label: "Toggle terminal panel", group: "Actions", hint: "Ctrl+`", icon: <SquareTerminal className="size-4" />, run: () => toggleDock() },
       { id: "terminal-editor", label: "Open terminal in editor area", group: "Panes", icon: <SquareTerminal className="size-4" />, run: () => { if (ws) openTerminalTab(ws.id); } },
       { id: "terminal-tab", label: "Open terminal in a split", group: "Panes", icon: <SquareTerminal className="size-4" />, run: toggleTerminal },
+      { id: "nav-back", label: "Go back", group: "Actions", run: () => { const place = movePlace(-1); if (place) openAt(place.path, place.folder, place.line, place.column); } },
+      { id: "nav-forward", label: "Go forward", group: "Actions", run: () => { const place = movePlace(1); if (place) openAt(place.path, place.folder, place.line, place.column); } },
+      ...(activeFile ? EDITOR_COMMANDS.map(([command, label, hint]) => ({ id: `editor-${command}`, label, group: "File editor", hint, run: () => { window.dispatchEvent(new CustomEvent("wmux:editor-command", { detail: { command } })); } })) : []),
+      ...["Add Last Output to Chat", "Copy Last Output", "Run Last Command Again"].map((label) => ({ id: `terminal-${label}`, label: label.charAt(0) + label.slice(1).toLowerCase(), group: "Terminal", run: () => { window.dispatchEvent(new CustomEvent("wmux:terminal-command", { detail: label })); } })),
+      { id: "terminal-selection", label: "Add selected terminal text to chat", group: "Terminal", run: () => { window.dispatchEvent(new CustomEvent("wmux:terminal-command", { detail: "selection" })); } },
       { id: "commit", label: "Source control", group: "Source control", icon: <GitBranch className="size-4" />, run: () => openView("changes") },
       { id: "history", label: "Commit history", group: "Source control", icon: <GitBranch className="size-4" />, run: () => openView("history") },
     ] : []),
@@ -1691,7 +1818,7 @@ function Workspace() {
                     <div className="tab-strip flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b line px-1" role="tablist" draggable onDragStart={(e) => dragAgents(e, side.ids)}>
                       {side.ids.map((id) => {
                         const wk = workers[id];
-                        const label = wk ? `${wk.meta.provider === "codex" ? "Codex" : "Claude"} · ${wk.meta.title}` : "Worker";
+                        const label = wk ? `${wk.meta.provider === "codex" ? "Codex" : "Claude"}: ${wk.meta.title}` : "Worker";
                         return (
                           <div key={id} role="tab" aria-selected={id === side.active} draggable onDragStart={(e) => dragAgents(e, [id])}
                             onAuxClick={(e) => { if (e.button === 1) setSide({ ids: side.ids.filter((x) => x !== id), active: side.active === id ? side.ids.find((x) => x !== id) ?? "" : side.active }); }}
@@ -1760,7 +1887,8 @@ function Workspace() {
         onReset={() => { setView(VIEW_DEFAULTS); if (view.areaLeft) moveArea(false); prefs.set("terminal.panelPosition", "bottom", "user"); }} />
       <CommandPalette commands={commands.map((c) => ({ ...c, ...(bindingKeys(c.id).length ? { hint: bindingKeys(c.id).join(" / ") } : {}), aliases: c.id.startsWith("theme-") ? ["theme", "appearance", "color scheme"] : undefined }))} />
       <GoToFile folders={ws?.folders ?? []} open={gotoOpen} onClose={() => setGotoOpen(false)}
-        onOpen={(path) => show((s) => s.kind === "file" && samePath(fullPath(s.path, s.folder ?? ws?.folders[0] ?? folder), path), () => newSurface.file(path))} />
+        onOpen={(path, at) => openAt(path, ws ? fileFolder(ws, path) : folder, at?.line, at?.column)} />
+      <FolderSymbols folders={ws?.folders ?? []} open={symbolsOpen} onClose={() => setSymbolsOpen(false)} onOpen={(path, line, column) => openAt(path, ws ? fileFolder(ws, path) : folder, line, column)} />
       <ReferencesDialog refs={refs} onClose={() => setRefs(null)} onOpen={(path, line) => {
         setRefs(null);
         const root = refs?.folder ?? (ws ? fileFolder(ws, path) : folder);
@@ -1797,31 +1925,6 @@ function placeAgent(w: WorkspaceState, parentId: string, agentId: string, state:
   return { ...w, root: splitPane(w.root, parent.pane.id, "row", pane) };
 }
 
-/** Live miniature of the layout, rendered in the theme it represents. */
-function ThemeCard({ theme, label, selected, onSelect }: { theme: Theme; label: string; selected: boolean; onSelect: () => void }) {
-  return (
-    <button
-      onClick={onSelect}
-      aria-pressed={selected}
-      className={cn("interactive flex flex-col gap-2 rounded-lg border p-2 text-left", selected ? "border-primary" : "line hover:bg-accent")}
-    >
-      <span
-        data-theme={theme}
-        className="flex h-16 gap-1 overflow-hidden rounded-md p-1"
-        style={{ background: theme === "glass" ? "linear-gradient(135deg, var(--accent), var(--muted))" : "var(--app-bg)" }}
-      >
-        <span className="surface w-1/4 rounded-sm" />
-        <span className="surface flex flex-1 flex-col justify-end gap-1 rounded-sm p-1">
-          <span className="h-1 w-3/4 rounded-sm bg-muted" />
-          <span className="h-1 w-1/2 rounded-sm bg-muted" />
-          <span className="surface-raised h-3 rounded-sm" />
-        </span>
-      </span>
-      <span className="text-small font-medium">{label}</span>
-    </button>
-  );
-}
-
 /** Left sidebar, like cmux's vertical tabs: one row per open workspace with its live status, then the active workspace's tasks. */
 /** A workspace's own name, or its folder's. */
 const wsName = (w: WorkspaceState) => w.name || folderName(w.folders[0] ?? "");
@@ -1839,7 +1942,7 @@ function Rail({ top, order, models, state, attention, termAlerts, workspaces, ac
   onSelect: (id: string) => void; onNotifications: () => void; onSettings: () => void;
 }) {
   const [folded, setFolded] = useState<Record<string, boolean>>(() => readPref<Record<string, boolean>>("wmux.railFolded", {}, (v) => isObj(v) && Object.values(v as object).every((x) => typeof x === "boolean")));
-  useEffect(() => localStorage.setItem("wmux.railFolded", JSON.stringify(folded)), [folded]);
+  useEffect(() => keep("wmux.railFolded", JSON.stringify(folded)), [folded]);
   const [renaming, setRenaming] = useState<string | null>(null);
   const current = workspaces.find((w) => w.id === active);
   const tasksOf = (w: WorkspaceState) => state.order.map((id) => state.tasks[id]).filter((t) => t && hasFolder(w, t.folder));
@@ -1989,7 +2092,7 @@ function Rail({ top, order, models, state, attention, termAlerts, workspaces, ac
             <ul className="flex flex-col gap-1">
               {closedChats.map((task) => (
                 <li key={task.id}>
-                  <button onClick={() => onSelect(task.id)} title={`${task.title}\n${statusLabel(task)} · ${task.model}`}
+                  <button onClick={() => onSelect(task.id)} title={`${task.title}\n${statusLabel(task)}, ${task.model}`}
                     className="interactive flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-small text-muted-foreground hover:bg-accent hover:text-foreground">
                     <StatusDot outcome={task.outcome} status={task.status} />
                     <span className={cn("min-w-0 flex-1 truncate", task.unread && "font-semibold text-foreground")}>{task.title}</span>
@@ -2035,7 +2138,7 @@ function Welcome({ home, onBranchChanged, dirs, folder, folders, onSelectFolder,
         <p className="mb-4 text-small text-muted-foreground">
           Runs in the selected folder. Switch models mid-task; Vmux carries the context across providers.
         </p>
-        <PromptInput effort={effort} folder={folder} onSubmit={onStart} disabled={!folder} placeholder="Describe the task. Enter sends, Shift+Enter adds a line."
+        <PromptInput effort={effort} folder={folder} onSubmit={onStart} disabled={!folder} placeholder="Describe the task. @ adds a file, / runs a skill, Enter sends."
           top={<div className="flex flex-wrap items-center gap-1 text-small text-muted-foreground">
           {folders.length > 1 ? <Dropdown label="Task folder" value={folder} title={folder}
             options={folders.map((folder) => ({ value: folder, label: folderName(folder), description: folder, icon: <Folder className="size-4" /> }))}
@@ -2068,7 +2171,7 @@ function WorkingLine({ task }: { task: Task }) {
   const text = now?.text || (asked ? `On it: ${asked.length > 70 ? `${asked.slice(0, 70)}…` : asked}` : "Starting");
   const seconds = Math.max(0, Math.round((Date.now() - (now?.since ?? task.updated)) / 1000));
   const time = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-  const tokens = now?.tokens ? ` · ${now.tokens >= 1000 ? `${(now.tokens / 1000).toFixed(1)}k` : now.tokens} tokens` : "";
+  const tokens = now?.tokens ? `, ${now.tokens >= 1000 ? `${(now.tokens / 1000).toFixed(1)}k` : now.tokens} tokens` : "";
   return (
     <div className="message flex min-w-0 flex-col gap-1 text-small" role="status" aria-label="The agent is working">
       <div className="flex min-w-0 items-baseline gap-2">
@@ -2097,11 +2200,12 @@ function approvalCall(task: Task) {
   };
 }
 
-function TaskView({ branch, agents, onReview, onCompact, onEdit, onVersion, onStop, onSendNow, dirs, task, parent, models, permissions, onSend, onOpenFile, onOpenDiff, onPatch, onReviewApproval, onDecide, onContinue, onBack, agentsToggle }: {
+function TaskView({ state, onBackTo, onUndoBack, onProblem, branch, agents, onReview, onCompact, onEdit, onVersion, onStop, onSendNow, dirs, task, parent, models, permissions, onSend, onOpenFile, onOpenDiff, onPatch, onDecide, onContinue, onBack, agentsToggle }: {
+  state: State; onBackTo: (went: Went) => void; onUndoBack: () => Promise<void>; onProblem: (text: string) => void;
   branch: string; agents: Task[]; onReview: (review: string, path: string, decision: FileDecision, before: FileDecision) => void;
   onCompact: () => void; onEdit: (message: number, text: string) => void; onVersion: (message: number, at: number) => void;
   onStop: () => void; onSendNow: (queued: Queued) => void; dirs: React.ReactNode; task: Task; parent?: Task; models: Model[]; permissions: string[];
-  onSend: (text: string) => void; onPatch: (patch: Partial<Task>) => void; onReviewApproval: () => void; onDecide: (allow: boolean) => void;
+  onSend: (text: string) => void; onPatch: (patch: Partial<Task>) => void; onDecide: (allow: boolean) => void;
   onOpenFile: (path: string) => void; onOpenDiff: (path: string) => void;
   onContinue: (model: string) => void; onBack: () => void; agentsToggle: React.ReactNode;
 }) {
@@ -2128,6 +2232,10 @@ function TaskView({ branch, agents, onReview, onCompact, onEdit, onVersion, onSt
   }, [task.approval?.request]);
   const [showFiles, setShowFiles] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
+  const [goingBack, setGoingBack] = useState<Message | undefined>();
+  const [listing, setListing] = useState(false);
+  const [draft, setDraft] = useState<{ text: string; instead?: string }>();
+  const settled = task.status !== "running" && task.status !== "attention" && task.status !== "paused";
   const running = task.status === "running";
   // The same objects between renders, which dragging a row needs.
   const queue = useMemo(() => task.queued.map((q) => ({ ...q, text: splitAttachments(q.text).text })), [task.queued]);
@@ -2189,9 +2297,10 @@ function TaskView({ branch, agents, onReview, onCompact, onEdit, onVersion, onSt
             : editing === item.id ? <EditMessage key={item.id} initial={splitAttachments(item.text).text} onCancel={() => setEditing(null)}
               onSubmit={(text) => { setEditing(null); onEdit(item.id, text + item.text.slice(splitAttachments(item.text).text.length)); }} />
             : <div key={item.id} className="group flex flex-col gap-1"><MessageView message={item} folder={task.folder} />
-              <BranchControls at={item.fork ? task.forks?.[item.fork]?.at ?? 0 : 0} count={item.fork ? task.forks?.[item.fork]?.versions.length ?? 1 : 1}
-                locked={running || task.status === "attention" || task.status === "paused"}
-                onEdit={item.turns === undefined || task.parentId ? undefined : () => setEditing(item.id)}
+              <BranchControls at={item.fork ? task.forks?.[item.fork]?.at ?? 0 : 0} count={item.fork && !task.back?.tail ? task.forks?.[item.fork]?.versions.length ?? 1 : 1}
+                locked={!settled}
+                onBack={task.parentId ? undefined : () => setGoingBack(item)}
+                onEdit={item.turns === undefined || task.parentId || task.back?.tail ? undefined : () => setEditing(item.id)}
                 onStep={(by) => onVersion(item.id, (task.forks?.[item.fork!]?.at ?? 0) + by)} /></div>)}
           <RunLanes task={task} agents={agents} />
           {running && !last?.streaming && <WorkingLine task={task} />}
@@ -2208,15 +2317,19 @@ function TaskView({ branch, agents, onReview, onCompact, onEdit, onVersion, onSt
 
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">{task.approval ? `Review request: ${task.approval.description.split("\n")[0]}` : statusLabel(task)}</div>
       {task.approval && !following && <Button onClick={() => scroller.current?.querySelector("[data-approval]")?.scrollIntoView({ block: "end" })}>Review request</Button>}
-      <div className="px-6 pb-6">
+      <div className="relative px-6 pb-6">
+        {/* Floats over the chat, so it never pushes the messages down. */}
+        {!following && !task.approval && <Button className="surface-raised absolute bottom-full left-1/2 mb-2 -translate-x-1/2" onClick={() => { const el = scroller.current; if (el) el.scrollTop = el.scrollHeight; }}>Return to latest</Button>}
         <div className="mx-auto max-w-3xl">
           {task.status === "error" && last?.role === "system" && last.text.endsWith(`Sign in to ${task.provider} below, then try again.`)
             && <SignIn provider={task.provider} failedAt={last.at ?? 0} />}
           <AnimatePresence>
             {(task.status === "paused" || (task.status === "error" && !!task.prompt && !task.parentId && last?.role === "system")) && <ContinueChooser task={task} models={models} onContinue={onContinue} />}
           </AnimatePresence>
+          {task.back && settled && <WentBack back={task.back} onUndo={async () => { await onUndoBack(); if (draft) setDraft({ text: "", instead: draft.text }); }} />}
           <PromptInput
-            effort={task.effort} folder={task.folder} onSubmit={onSend} onStop={onStop} running={running || task.status === "attention"} disabled={task.status === "paused"}
+            draft={draft} onRewind={settled && !task.parentId ? () => setListing(true) : undefined}
+            effort={task.effort} folder={task.folder} onSubmit={(text) => { if (text.trim() !== "/rewind") onSend(text); else if (settled && !task.parentId) setListing(true); }} onStop={onStop} running={running || task.status === "attention"} disabled={task.status === "paused"}
             queue={<QueueList queue={queue} progress={0} paused={!running && task.status !== "attention"}
               onMoved={() => {}} onReorder={(next) => onPatch({ queued: next.map((n) => task.queued.find((q) => q.id === n.id)!) })}
               onEdit={(id, text) => onPatch({ queued: task.queued.map((q) => (q.id === id ? { ...q, text: text + q.text.slice(splitAttachments(q.text).text.length) } : q)) })}
@@ -2242,21 +2355,23 @@ function TaskView({ branch, agents, onReview, onCompact, onEdit, onVersion, onSt
           <StatusLine task={task} folder={task.folder} branch={branch} model={task.model} provider={providerOf(task.model, models)} />
         </div>
       </div>
+      <GoBackList task={task} open={listing} onClose={() => setListing(false)} onPick={setGoingBack} />
+      <GoBackDialog state={state} task={task} at={goingBack} onClose={() => setGoingBack(undefined)} onProblem={onProblem} onDone={(went) => {
+        const sent = goingBack!;
+        onBackTo(went);
+        if (went.message !== undefined) setDraft({ text: [splitAttachments(sent.text).text, ...attachedPaths(sent.text).map(mention)].join("\n") });
+      }} />
     </>
   );
 }
 
-function Banner({ icon, text, action }: { icon: React.ReactNode; text: string; action: React.ReactNode }) {
-  return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={small}
-      className="mb-2 flex items-center gap-3 rounded-lg bg-review-bg px-4 py-2 text-small">
-      {icon}<span className="flex-1">{text}</span>{action}
-    </motion.div>
-  );
-}
-
 function ContinueChooser({ task, models, onContinue }: { task: Task; models: { name: string; provider: string }[]; onContinue: (model: string) => void }) {
-  const other = models.find((m) => m.provider !== task.provider)?.name ?? models[0]?.name ?? "";
+  const auth = useAuth();
+  useEffect(checkAuth, []);
+  // A signed-out provider is not suggested. Its CLI can still report an expired login as fine, so a sign-in error in this chat counts too.
+  const usable = (provider: string) => auth[provider]?.installed !== false && auth[provider]?.signedIn !== false
+    && !task.messages.some((m) => m.role === "system" && m.text.endsWith(`Sign in to ${provider} below, then try again.`) && (m.at ?? 0) > (auth[provider]?.signedInAt ?? 0));
+  const other = (models.find((m) => m.provider !== task.provider && usable(m.provider)) ?? models.find((m) => m.provider === task.provider && m.name !== task.model) ?? models[0])?.name ?? "";
   // The user's pick wins while it is still a known model; otherwise follow the current metadata.
   const [picked, setChoice] = useState("");
   const choice = models.some((m) => m.name === picked) ? picked : other;
@@ -2333,28 +2448,6 @@ function MessageView({ message, folder }: { message: Task["messages"][number]; f
   );
 }
 
-function AgentPane({ agent, selected, onOpen, onReview }: { agent: Task; selected: boolean; onOpen: () => void; onReview: () => void }) {
-  const reply = [...agent.messages].reverse().find((m) => m.role === "assistant");
-  return (
-    <motion.section initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={spring}
-      className={cn("surface flex max-h-80 min-h-40 flex-col rounded-xl", selected && "outline-2 outline-primary")}>
-      <header className="flex items-center gap-2 border-b line px-4 py-2">
-        <StatusDot outcome={agent.outcome} status={agent.status} />
-        <span className="min-w-0 flex-1 truncate text-small font-medium">{agent.title}</span>
-        <span className="text-tiny text-muted-foreground">{agent.model}</span>
-      </header>
-      <div className="min-h-0 flex-1 overflow-hidden px-4 py-2 text-small whitespace-pre-wrap text-muted-foreground [mask-image:linear-gradient(to_top,transparent,black_24px)]">
-        {reply?.text.slice(-600) || statusLabel(agent)}
-      </div>
-      <footer className="flex items-center gap-2 px-2 pb-2">
-        {agent.status === "attention" && <Button variant="primary" onClick={onReview}>Review request</Button>}
-        <span className="flex-1" />
-        <Button variant="ghost" onClick={onOpen}>Open chat</Button>
-      </footer>
-    </motion.section>
-  );
-}
-
 function Notifications({ notices, tasks, onOpen, onClose }: { notices: Task[]; tasks: State["tasks"]; onOpen: (task: Task) => void; onClose: () => void }) {
   const panel = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -2400,7 +2493,7 @@ function Notifications({ notices, tasks, onOpen, onClose }: { notices: Task[]; t
                         <span className="min-w-0">
                           <span className="block truncate text-small font-medium">{t.title}</span>
                           <span className="block text-tiny text-muted-foreground">
-                            {reason(t)}{t.parentId && ` · agent of ${tasks[t.parentId]?.title ?? "task"}`}
+                            {reason(t)}{t.parentId && `, agent of ${tasks[t.parentId]?.title ?? "task"}`}
                           </span>
                         </span>
                       </button>

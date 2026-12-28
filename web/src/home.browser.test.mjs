@@ -143,10 +143,21 @@ try {
     return { resume: nativeResume(task, 'Codex'), prompt: followUp(task, 'Continue', [], 'Codex') };
   })()`);
   assert.deepEqual(codexFollowUp, { resume: { provider: "Codex", id: "codex-existing" }, prompt: "Continue" });
+  // Claude Code sends a failure as its reply and as the error: the chat shows it once. Other text it wrote stays.
+  const failures = await evaluate(`(async () => {
+    const { reducer, newTask } = await import('/src/store.ts');
+    const run = (text, error) => {
+      const task = newTask({ id: 't', title: 't', folder: 'C:/x', model: 'Opus 5.5', permission: 'Ask for approval', showAgents: false });
+      const state = { tasks: { t: task }, order: ['t'], selected: 't' };
+      return reducer(state, { type: 'events', events: [{ id: 't', kind: 'output', text }, { id: 't', kind: 'done', error }] }).tasks.t.messages.map((m) => m.role + ': ' + m.text);
+    };
+    return [run('Session expired', 'Session expired\\n\\nSign in to Claude Code below, then try again.'), run('Half an answer', 'Session expired')];
+  })()`);
+  assert.deepEqual(failures, [["system: Session expired\n\nSign in to Claude Code below, then try again."], ["assistant: Half an answer", "system: Session expired"]]);
   assert.deepEqual(initial.workspaces[0].root.sizes,[.6,.4]);
   assert.equal(initial.workspaces[0].root.children[1].surfaces.some(s=>s.id==='file0'),true);
   assert.notEqual(initial.workspaces[0].root.children[1].active,'file0');
-  assert.match(await evaluate(`document.querySelector('${section("workspaces")} li').innerText`),/2 folders · 0 agents running/);
+  assert.match(await evaluate(`document.querySelector('${section("workspaces")} li').innerText`),/2 folders, 0 agents running/);
   assert.equal(await evaluate(`document.querySelector('${home} button[aria-label="Task folder: Project2"]')?.title`),folders[1]);
   assert.match(await evaluate(`document.querySelector('${home}').innerText`),/local-branch/);
   assert.doesNotMatch(await evaluate(`document.querySelector('${home}').innerText`),/New folder/);

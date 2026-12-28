@@ -1,5 +1,5 @@
 use crate::{
-    broker, discovery,
+    broker, claims, discovery,
     events::{self, Parser},
     models, review,
     util::*,
@@ -289,6 +289,8 @@ pub(crate) fn provider_error(provider: &str, error: &str) -> String {
         || message.contains("missing bearer")
         || message.contains("401 unauthorized")
         || message.contains("401 (unauthorized)")
+        // An expired sign-in: "OAuth session expired and could not be refreshed" and Codex's revoked refresh token.
+        || message.contains("could not be refreshed")
     {
         let login = if provider == "Claude Code" { "claude auth login" } else { "codex login" };
         if wmux_profiles().is_some() {
@@ -339,7 +341,7 @@ pub fn run(
     }
     let spare = c["spare"] == true;
     let baseline = if c["permission"] != "Read only" && !spare {
-        review::begin(folder)
+        Some(review::begin(folder))
     } else {
         None
     };
@@ -352,6 +354,7 @@ pub fn run(
     ])
     .to_string();
     let live_ok = provider == "Claude Code" && !c["handoff"].is_object();
+    let rules = added_rules(&provider, &c["dirs"]);
     if provider == "Claude Code" && !spare {
         drop(state.take_codex_chat(task));
     }
@@ -361,7 +364,7 @@ pub fn run(
         }
         if let Some(mut live) = state.take_spare(&live_key) {
             live.adopt(task);
-            let failure = live.turn(&state, &turn, task, &prompt);
+            let failure = live.turn(&state, &turn, task, &format!("{prompt}{rules}"));
             if failure.is_empty() && !turn.cancelled.load(Ordering::SeqCst) {
                 state.put_live(task, live);
             } else {
@@ -450,8 +453,16 @@ pub fn run(
     {
         permission = "Workspace write".into();
     }
-    if sandbox && provider == "Claude Code" {
-        extra.extend(strings(&["--settings",r#"{"sandbox":{"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false}}"#]));
+    if provider == "Claude Code" {
+        // One --settings only: a second one would replace the first.
+        let mut settings = json!({"hooks":claims::hook()});
+        if sandbox {
+            settings["sandbox"] = json!({"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false});
+        }
+        if !arr(&c["dirs"]).is_empty() {
+            settings["env"] = json!({"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD":"1"});
+        }
+        extra.extend(strings(&["--settings", &settings.to_string()]));
     }
     let files = events::attached_in(&prompt, folder);
     let images: Vec<_> = files
@@ -511,13 +522,13 @@ pub fn run(
         if !spare {
             state.task_emit(task, json!({"kind":"now","text":"Starting Claude Code","sub":""}));
         }
-        let failure = match Live::spawn(&args, folder, if spare { "" } else { task }, live_key, slot, brokers) {
+        let failure = match Live::spawn(&args, folder, if spare { "" } else { task }, live_key, slot, brokers, claims::server(&state)) {
             Ok(live) if spare => {
                 state.put_spare(live);
                 return;
             }
             Ok(mut live) => {
-                let failure = live.turn(&state, &turn, task, &prompt);
+                let failure = live.turn(&state, &turn, task, &format!("{prompt}{rules}"));
                 if failure.is_empty() && !turn.cancelled.load(Ordering::SeqCst) {
                     state.put_live(task, live);
                 } else {
@@ -542,7 +553,7 @@ pub fn run(
     }
     if provider == "Codex" {
         // MCP servers for the thread, from the same -c overrides `codex exec` takes.
-        let mut config = json!({});
+        let mut config = json!({"project_doc_fallback_filenames":["CLAUDE.md"]});
         for pair in extra.windows(2).filter(|w| w[0] == "-c") {
             if let Some((k, v)) = pair[1].split_once('=') {
                 if !k.starts_with("mcp_servers.") {
@@ -558,7 +569,7 @@ pub fn run(
             }
         }
         let effort = if models::efforts(s(&c["model"])).iter().any(|e| e == s(&c["effort"])) { s(&c["effort"]) } else { "" };
-        let key = json!([folder, c["browser"], c["delegation"], sandbox]).to_string();
+        let key = json!([folder, c["browser"], c["delegation"], sandbox, rules]).to_string();
         if let Some(old) = state.take_live(task) {
             old.kill();
         }
@@ -569,6 +580,7 @@ pub fn run(
                 task,
                 folder,
                 prompt: &prompt,
+                rules: &rules,
                 model: &model,
                 effort,
                 permission: &permission,
@@ -605,7 +617,7 @@ pub fn run(
 }
 #[allow(clippy::too_many_arguments)]
 pub fn stream(
-    state: &State,
+    state: &Arc<State>,
     turn: &Turn,
     task: &str,
     folder: &str,
@@ -631,6 +643,9 @@ pub fn stream(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some((address, token)) = claims::server(state).filter(|_| provider == "Claude Code") {
+        command.env("WMUX_CLAIMS", address).env("WMUX_CLAIMS_TOKEN", token);
+    }
     let mut process = match command.spawn() {
         Ok(p) => p,
         Err(e) => return e.to_string(),
@@ -765,6 +780,7 @@ impl Live {
         key: String,
         slot: broker::Slot,
         brokers: Vec<broker::Broker>,
+        claims: Option<(String, String)>,
     ) -> Result<Live, String> {
         let exe = which(&args[0]).ok_or_else(|| format!("{} was not found on PATH.", args[0]))?;
         let mut command = command(exe);
@@ -782,6 +798,9 @@ impl Live {
         let task_file = std::env::temp_dir().join(format!("wmux-task-{}.txt", uuid::Uuid::new_v4()));
         let _ = std::fs::write(&task_file, task);
         command.env("WMUX_TASK_FILE", &task_file);
+        if let Some((address, token)) = claims {
+            command.env("WMUX_CLAIMS", address).env("WMUX_CLAIMS_TOKEN", token);
+        }
         let mut child = command.spawn().map_err(|e| e.to_string())?;
         job_assign(&child);
         let errors = Arc::new(std::sync::Mutex::new(String::new()));
@@ -873,6 +892,21 @@ impl Live {
 
 /// Start one empty Claude process with this chat's settings, so the next new chat skips the
 /// CLI's start-up time. It has no history and belongs to no chat until a new chat takes it.
+/// Rules of added folders the agent does not read itself; they go with the first message of its process.
+/// Codex reads rule files only for the folder it runs in. Claude Code reads CLAUDE.md of added folders
+/// (see the "env" setting in `run`), but not AGENTS.md.
+pub(crate) fn added_rules(provider: &str, dirs: &Value) -> String {
+    arr(dirs)
+        .iter()
+        .filter(|d| provider == "Codex" || !std::path::Path::new(s(d)).join("CLAUDE.md").is_file())
+        .filter_map(|d| {
+            let text = ["AGENTS.md", "CLAUDE.md"].iter().find_map(|name| {
+                std::fs::read_to_string(std::path::Path::new(s(d)).join(name)).ok().filter(|t| !t.trim().is_empty())
+            })?;
+            Some(format!("\n\nRules for files in {}:\n{}", s(d), cut(text.trim(), 32_000)))
+        })
+        .collect()
+}
 fn prepare_spare(state: &Arc<State>, c: &Value, provider: &str, model: &str, permission: &str) {
     let mut c = c.clone();
     if let Some(o) = c.as_object_mut() {

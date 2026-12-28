@@ -134,7 +134,11 @@ pub fn absolute(p: impl AsRef<Path>) -> PathBuf {
 pub fn resolved(p: impl AsRef<Path>) -> PathBuf {
     let p = absolute(p);
     if let Ok(c) = p.canonicalize() {
-        return PathBuf::from(c.to_string_lossy().trim_start_matches(r"\\?\"));
+        let c = c.to_string_lossy();
+        return match c.strip_prefix(r"\\?\UNC\") {
+            Some(share) => PathBuf::from(format!(r"\\{share}")),
+            None => PathBuf::from(c.strip_prefix(r"\\?\").unwrap_or(&c)),
+        };
     }
     if let (Some(parent), Some(name)) = (p.parent(), p.file_name()) {
         return resolved(parent).join(name);
@@ -142,15 +146,19 @@ pub fn resolved(p: impl AsRef<Path>) -> PathBuf {
     p
 }
 pub fn which(name: &str) -> Option<PathBuf> {
-    let extensions = if cfg!(windows) {
-        vec!["", ".COM", ".EXE", ".BAT", ".CMD"]
+    // npm puts a Unix script without an ending beside the .cmd, and Windows cannot start that one.
+    let extensions = if cfg!(windows) && Path::new(name).extension().is_none() {
+        vec![".COM", ".EXE", ".BAT", ".CMD"]
     } else {
         vec![""]
     };
-    if Path::new(name).is_file() {
-        return Some(name.into());
-    }
-    for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+    // A name with a folder is only looked for there.
+    let dirs = if Path::new(name).components().count() > 1 {
+        vec![PathBuf::new()]
+    } else {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect()
+    };
+    for dir in dirs {
         for ext in &extensions {
             let p = dir.join(format!("{name}{ext}"));
             if p.is_file() {

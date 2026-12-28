@@ -126,9 +126,9 @@ try {
   await wait(`document.querySelectorAll('section[aria-label^="Files in "]').length === 2`, "two tree roots");
   await wait(`JSON.parse(localStorage.getItem('wmux.layouts')).workspaces[0].folders.length === 2`, "saved folder addition");
   const betaTree = `section[aria-label=${JSON.stringify("Files in " + beta)}]`;
-  await click(`${betaTree} > button`);
-  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(betaTree + " > button")}).getAttribute('aria-expanded')`), "false");
-  await click(`${betaTree} > button`);
+  await click(`${betaTree} button[aria-expanded]`);
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(betaTree + " button[aria-expanded]")}).getAttribute('aria-expanded')`), "false");
+  await click(`${betaTree} button[aria-expanded]`);
   console.log("PASS add folder; two independent collapsible tree roots");
 
   await key('e', 2, 'KeyE');
@@ -208,7 +208,7 @@ try {
   console.log("PASS task folder chip persists; terminal chip chooses each new shell root");
 
   await key('e', 2 | 8, 'KeyE');
-  await wait(`document.querySelector(${JSON.stringify(betaTree + " > button")})`, "file roots visible");
+  await wait(`document.querySelector(${JSON.stringify(betaTree + " button[aria-expanded]")})`, "file roots visible");
   assert.equal(await evaluate(`[...document.querySelectorAll('[data-pane] h2')].some(e=>e.offsetParent&&e.textContent==='Files')`), true);
   assert.equal(await evaluate(`[...document.querySelectorAll('[role="tab"]')].some(e=>e.textContent==='Files')`), false);
   console.log("PASS the work area is a sidebar with a title, not tabs");
@@ -285,8 +285,8 @@ try {
   // The divider is the whole gap above the terminal panel, not a third of it.
   assert.equal(await evaluate(`(()=>{const d=[...document.querySelectorAll('[aria-label="Resize terminal panel"]')].find(e=>e.offsetParent);const r=d.getBoundingClientRect();return Math.round(d.nextElementSibling.getBoundingClientRect().top-d.previousElementSibling.getBoundingClientRect().bottom-r.height)})()`), 0);
   console.log("PASS glass panes are see-through and menus blur the page");
-  await evaluate(`document.querySelector(${JSON.stringify(betaTree + " > button")}).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:700,clientY:200}))`);
-  await evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]')).find(e=>e.textContent.includes('Remove folder from workspace')).click()`);
+  await evaluate(`document.querySelector(${JSON.stringify(betaTree + " button[aria-expanded]")}).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:700,clientY:200}))`);
+  await evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]')).find(e=>e.textContent.includes("Remove Folder from Workspace")).click()`);
   await wait(`document.querySelectorAll('section[aria-label^="Files in "]').length===1`, "folder removed");
   await wait(`JSON.parse(localStorage.getItem('wmux.layouts')).workspaces[0].folders.length===1`, "removal saved");
   assert.equal(await evaluate(`__mock.calls.filter(c=>/delete|remove_file|remove_dir/.test(c.command)).length`), 0);

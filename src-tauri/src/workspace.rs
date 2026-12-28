@@ -9,6 +9,8 @@ use std::collections::HashSet;
 use std::os::windows::process::CommandExt;
 
 const MAX_FILES: usize = 50_000;
+/// The editor stays quick well past this; the page and the shell exchange the whole text.
+const MAX_TEXT: u64 = 10 * 1024 * 1024;
 const MAX_PREVIEW: u64 = 2 * 1024 * 1024;
 
 #[derive(Serialize)]
@@ -18,7 +20,7 @@ pub struct Entry {
     dir: bool,
 }
 
-fn inside(root: &str, path: &str) -> Result<PathBuf, String> {
+pub fn inside(root: &str, path: &str) -> Result<PathBuf, String> {
     let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
     let path = std::fs::canonicalize(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound { format!("FILE_NOT_FOUND: {e}") } else { e.to_string() }
@@ -26,8 +28,20 @@ fn inside(root: &str, path: &str) -> Result<PathBuf, String> {
     if path.starts_with(&root) { Ok(path) } else { Err("Path is outside the open folder.".into()) }
 }
 
-fn plain(path: &Path) -> String {
-    path.display().to_string().trim_start_matches(r"\\?\").to_string()
+/// The path as people and other programs write it, without the prefix Windows adds to a resolved path.
+pub fn plain(path: &Path) -> String {
+    let text = path.display().to_string();
+    match text.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
+    }
+}
+
+#[test]
+fn plain_paths_keep_network_shares() {
+    assert_eq!(plain(Path::new(r"\\?\C:\a\b.txt")), r"C:\a\b.txt");
+    assert_eq!(plain(Path::new(r"\\?\UNC\server\share\a.txt")), r"\\server\share\a.txt");
+    assert_eq!(plain(Path::new(r"\\server\share\a.txt")), r"\\server\share\a.txt");
 }
 
 /// One directory level, folders first. Hidden and ignored entries follow .gitignore.
@@ -100,14 +114,42 @@ pub async fn read_image(root: String, path: String) -> Result<String, String> {
 pub async fn read_text(root: String, path: String) -> Result<String, String> {
     let file = inside(&root, &path)?;
     let size = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
-    if size > MAX_PREVIEW {
-        return Err(format!("File is {} MB. Preview is limited to 2 MB.", size / 1024 / 1024));
+    if size > MAX_TEXT {
+        return Err(format!("File is {} MB. The editor opens files up to 10 MB.", size / 1024 / 1024));
     }
     let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
     if bytes.iter().take(8000).any(|b| *b == 0) {
         return Err("Binary file. Open it with another app.".into());
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[derive(Serialize)]
+pub struct Source { path: String, real: String, text: String }
+#[derive(Serialize, Default)]
+pub struct Sources { files: Vec<Source>, dirs: Vec<(String, Vec<String>)> }
+
+/// Many small text files at once, for the TypeScript service: it asks for every place a dependency's types could be,
+/// so a path that is not a file is left out and is not an error. `dirs` lists the folders inside each given folder.
+#[tauri::command]
+pub async fn read_files(root: String, paths: Vec<String>, dirs: Vec<String>) -> Result<Sources, String> {
+    const MAX_SOURCE: u64 = 4 * 1024 * 1024;
+    let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
+    let mut found = Sources::default();
+    for path in paths {
+        let Ok(real) = std::fs::canonicalize(&path) else { continue };
+        if !real.starts_with(&root) || !std::fs::metadata(&real).is_ok_and(|m| m.is_file() && m.len() <= MAX_SOURCE) { continue; }
+        let Ok(text) = std::fs::read_to_string(&real) else { continue };
+        found.files.push(Source { path, real: plain(&real), text });
+    }
+    for dir in dirs {
+        let Ok(real) = std::fs::canonicalize(&dir) else { continue };
+        if !real.starts_with(&root) { continue; }
+        let Ok(entries) = std::fs::read_dir(&real) else { continue };
+        let names = entries.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        found.dirs.push((dir, names));
+    }
+    Ok(found)
 }
 
 /// Creates a new folder (and parents) for a new session.
@@ -176,6 +218,31 @@ fn git(root: &str, args: &[&str]) -> Result<String, String> {
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
+}
+
+/// Where git keeps this folder's state; None outside a repository.
+pub fn git_dir(root: &str) -> Option<PathBuf> {
+    git(root, &["rev-parse", "--absolute-git-dir"]).ok().map(|dir| PathBuf::from(dir.trim().replace('/', "\\")))
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Blame { hash: String, author: String, time: i64, subject: String }
+
+/// Who last changed one line of the text in the editor, saved or not. None for a line that is not committed yet.
+#[tauri::command]
+pub async fn git_blame(root: String, path: String, line: u32, text: String) -> Result<Option<Blame>, String> {
+    let file = inside(&root, &path)?;
+    let folder = file.parent().ok_or("No parent folder.")?;
+    let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let mut command = Command::new("git");
+    command.current_dir(plain(folder)).args(["--literal-pathspecs", "blame", "--porcelain", "--contents", "-", "-L", &format!("{line},{line}"), "--", &name]);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    let out = crate::format::run(command, "git", text)?;
+    let field = |key: &str| out.lines().find_map(|l| l.strip_prefix(key)).unwrap_or("").to_string();
+    let hash = out.split_whitespace().next().unwrap_or("").to_string();
+    if hash.is_empty() || hash.chars().all(|c| c == '0') { return Ok(None); }
+    Ok(Some(Blame { hash, author: field("author "), time: field("author-time ").parse().unwrap_or(0), subject: field("summary ") }))
 }
 
 // Generate the patch on the server, then apply only a selected, unchanged hunk to the index.
@@ -296,7 +363,7 @@ pub async fn git_status(root: String) -> Result<GitStatus, String> {
     // relative to the repository root, so limit status to this folder and strip the folder's prefix: every path
     // the UI gets is relative to the open folder, which is what diff, stage and the file viewer expect.
     let prefix = git(&root, &["rev-parse", "--show-prefix"]).map(|p| p.trim().to_string()).unwrap_or_default();
-    let out = match git(&root, &["status", "--porcelain=v1", "--branch", "-uall", "-z", "--", "."]) {
+    let out = match git(&root, &["--no-optional-locks", "status", "--porcelain=v1", "--branch", "-uall", "-z", "--", "."]) {
         Ok(out) => out,
         Err(error) if error.contains("not a git repository") => return Ok(GitStatus { repo: false, branch: String::new(), ahead: 0, behind: 0, changes: vec![] }),
         Err(error) => return Err(error),
@@ -345,7 +412,7 @@ pub async fn git_status(root: String) -> Result<GitStatus, String> {
 #[tauri::command]
 pub async fn git_diff(root: String, path: String, staged: bool) -> Result<String, String> {
     if !staged { return working_patch(&root, &path); }
-    git(&root, &["diff", "--no-color", "--cached", "--", path.as_str()])
+    git(&root, &["--literal-pathspecs", "diff", "--no-color", "--cached", "--", path.as_str()])
 }
 
 #[derive(Deserialize)]
@@ -388,6 +455,8 @@ pub async fn git_stage(root: String, mut paths: Vec<String>, stage: bool, hunk: 
             }
         }
     }
+    // Without this Git reads "[id].tsx" as a pattern that also fits "i.tsx".
+    for path in paths.iter_mut().filter(|p| !p.starts_with(":(top,literal)")) { path.insert_str(0, ":(literal)"); }
     let mut args: Vec<&str> = if stage { vec!["add", "--"] } else { vec!["restore", "--staged", "--"] };
     args.extend(paths.iter().map(String::as_str));
     git(&root, &args).map(|_| ())
@@ -480,7 +549,7 @@ pub async fn git_show(root: String, path: String, rev: String) -> Result<String,
     if rev.starts_with('-') { return Err("Invalid revision.".into()); }
     let spec = format!("{}:./{}", rev, path.replace(char::from(92), "/"));
     if rev.is_empty() {
-        if git(&root, &["ls-files", "--stage", "--", &path])?.is_empty() { return Ok(String::new()); }
+        if git(&root, &["--literal-pathspecs", "ls-files", "--stage", "--", &path])?.is_empty() { return Ok(String::new()); }
     } else {
         // Only an unborn HEAD is an absent revision. Invalid refs and repository errors remain errors.
         if git(&root, &["rev-parse", "--verify", &rev]).is_err() {
@@ -566,12 +635,12 @@ pub async fn git_sync(root: String, action: String) -> Result<String, String> {
 pub async fn git_discard(root: String, paths: Vec<String>, untracked: Vec<String>) -> Result<(), String> {
     let _operation = git_mutation(&root)?;
     if !paths.is_empty() {
-        let mut args = vec!["restore", "--worktree", "--"];
+        let mut args = vec!["--literal-pathspecs", "restore", "--worktree", "--"];
         args.extend(paths.iter().map(String::as_str));
         git(&root, &args)?;
     }
     if !untracked.is_empty() {
-        let mut args = vec!["clean", "-f", "--"];
+        let mut args = vec!["--literal-pathspecs", "clean", "-f", "--"];
         args.extend(untracked.iter().map(String::as_str));
         git(&root, &args)?;
     }
@@ -665,6 +734,21 @@ mod audit_tests {
     }
 
     #[test]
+    fn blame_reads_unsaved_text() {
+        let fixture = Fixture::new();
+        fixture.git(&["init"]);
+        fixture.git(&["config", "user.name", "W3 test"]);
+        fixture.git(&["config", "user.email", "w3@example.invalid"]);
+        let path = fixture.0.join("a.txt").to_string_lossy().into_owned();
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        fixture.git(&["add", "."]); fixture.git(&["commit", "-m", "first words"]);
+        let at = |line| tauri::async_runtime::block_on(git_blame(fixture.root(), path.clone(), line, "new\none\ntwo\n".into())).unwrap();
+        assert_eq!(at(1), None);
+        assert_eq!(at(2).map(|b| (b.author, b.subject)), Some(("W3 test".into(), "first words".into())));
+        assert!(git_dir(&fixture.root()).unwrap().ends_with(".git"));
+    }
+
+    #[test]
     fn rename_unstage_and_missing_revision() {
         let fixture = Fixture::new();
         fixture.git(&["init"]);
@@ -682,6 +766,38 @@ mod audit_tests {
         assert!(git_mutation(&fixture.root()).is_err());
         drop(guard);
         assert!(git_mutation(&fixture.root()).is_ok());
+    }
+
+    /// Next.js names files like "[id].tsx"; to Git that is also a pattern for "i.tsx" and "d.tsx".
+    #[test]
+    fn names_with_brackets_touch_only_their_own_file() {
+        let fixture = Fixture::new();
+        let run = tauri::async_runtime::block_on::<std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>>>>>;
+        let read = |name: &str| std::fs::read_to_string(fixture.0.join(name)).ok();
+        let write = |text: &str| for name in ["[id].tsx", "i.tsx"] { std::fs::write(fixture.0.join(name), text).unwrap(); };
+        fixture.git(&["init"]);
+        fixture.git(&["config", "user.name", "W3 test"]);
+        fixture.git(&["config", "user.email", "w3@example.invalid"]);
+        fixture.git(&["config", "core.autocrlf", "false"]);
+        write("old\n");
+        fixture.git(&["add", "."]); fixture.git(&["commit", "-m", "initial"]);
+        write("work\n");
+        let name = || vec!["[id].tsx".to_string()];
+        run(Box::pin(git_stage(fixture.root(), name(), true, None))).unwrap();
+        assert_eq!(fixture.git(&["diff", "--cached", "--name-only"]).trim(), "[id].tsx");
+        let shown = tauri::async_runtime::block_on(git_diff(fixture.root(), "[id].tsx".into(), true)).unwrap();
+        assert!(shown.contains("+work") && !shown.contains("b/i.tsx"));
+        fixture.git(&["add", "."]);
+        run(Box::pin(git_stage(fixture.root(), name(), false, None))).unwrap();
+        assert_eq!(fixture.git(&["diff", "--cached", "--name-only"]).trim(), "i.tsx");
+        fixture.git(&["reset"]);
+        run(Box::pin(git_discard(fixture.root(), name(), vec![]))).unwrap();
+        assert_eq!((read("[id].tsx").unwrap().as_str(), read("i.tsx").unwrap().as_str()), ("old\n", "work\n"));
+        std::fs::write(fixture.0.join("[ab].txt"), "x").unwrap();
+        std::fs::write(fixture.0.join("a.txt"), "x").unwrap();
+        run(Box::pin(git_discard(fixture.root(), vec![], vec!["[ab].txt".into()]))).unwrap();
+        assert_eq!((read("[ab].txt"), read("a.txt").is_some()), (None, true));
+        run(Box::pin(git_stage(fixture.root(), vec![".".into()], true, None))).unwrap();
     }
 
     #[test]
@@ -728,4 +844,18 @@ mod audit_tests {
         let after = tauri::async_runtime::block_on(git_show(fixture.root(), "new.ts".into(), first[0].hash.clone())).unwrap();
         assert_eq!(before, after);
     }
+}
+
+#[test]
+fn reads_only_files_inside_the_folder() {
+    let base = std::env::temp_dir().join(format!("vmux-read-{}", std::process::id()));
+    let root = base.join("root");
+    std::fs::create_dir_all(root.join("types/a")).unwrap();
+    std::fs::write(root.join("x.ts"), "x").unwrap();
+    std::fs::write(base.join("secret.ts"), "no").unwrap();
+    let at = |p: &str| root.join(p).display().to_string();
+    let found = tauri::async_runtime::block_on(read_files(root.display().to_string(), vec![at("x.ts"), at("missing.ts"), at("types"), at("../secret.ts")], vec![at("types"), at("..")])).unwrap();
+    assert_eq!(found.files.iter().map(|f| f.text.as_str()).collect::<Vec<_>>(), ["x"]);
+    assert_eq!(found.dirs, [(at("types"), vec!["a".to_string()])]);
+    std::fs::remove_dir_all(&base).unwrap();
 }

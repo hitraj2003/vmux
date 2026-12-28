@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { ChevronDown, ChevronUp, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, X } from "lucide-react";
+import { IconButton } from "../icon-button";
 
 export function CopyAnswer({ text }: { text: string }) {
   const [status, setStatus] = useState("");
   return <div className="flex items-center gap-2 text-small">
-    <button type="button" className="interactive rounded-md p-2 text-primary" onClick={async () => {
+    <IconButton label="Copy answer" icon={status === "Copied" ? Check : Copy} onClick={async () => {
       try { await navigator.clipboard.writeText(text); setStatus("Copied"); } catch { setStatus("Copy failed"); }
-    }}>Copy answer</button><span role="status">{status}</span>
+    }} /><span role="status">{status}</span>
   </div>;
 }
 
@@ -15,13 +16,11 @@ export function ConversationTools({ container, revision }: { container: RefObjec
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<Range[]>([]);
   const [current, setCurrent] = useState(-1);
-  const [away, setAway] = useState(false);
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const root = container.current;
     if (!root) return;
-    const scroll = () => setAway(root.scrollHeight - root.scrollTop - root.clientHeight > 40);
     const key = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       if (scope.contains(target) && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
@@ -29,12 +28,10 @@ export function ConversationTools({ container, revision }: { container: RefObjec
         requestAnimationFrame(() => { input.current?.focus(); input.current?.select(); });
       }
     };
-    root.addEventListener("scroll", scroll);
     // The whole chat, composer included, so Ctrl+F works while typing a reply.
     const scope = root.parentElement ?? root;
     scope.addEventListener("keydown", key, true);
-    scroll();
-    return () => { root.removeEventListener("scroll", scroll); scope.removeEventListener("keydown", key, true); };
+    return () => { scope.removeEventListener("keydown", key, true); };
   }, [container]);
   useEffect(() => {
     const root = container.current;
@@ -82,12 +79,8 @@ export function ConversationTools({ container, revision }: { container: RefObjec
   };
   const close = () => { setOpen(false); setQuery(""); container.current?.focus(); };
   const icon = "interactive rounded-md p-1 text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
-  if (!open && !away) return null;
+  if (!open) return null;
   return <div className="flex items-center justify-end gap-2 px-2 pt-2 text-small text-foreground">
-    {away && <button type="button" className="interactive mr-auto rounded-md p-1 text-primary" onClick={() => {
-      const root = container.current;
-      if (root) { root.scrollTop = root.scrollHeight; root.dispatchEvent(new Event("scroll")); }
-    }}>Return to latest</button>}
     {open && <div className="flex items-center gap-1 rounded-md border border-border bg-popover p-1" role="search" aria-label="Find in conversation">
       <input ref={input} aria-label="Find in conversation" placeholder="Find in conversation" value={query}
         className="w-48 min-w-0 rounded-sm bg-transparent px-2 py-1 outline-none"

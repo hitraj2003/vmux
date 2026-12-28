@@ -9,6 +9,8 @@ use std::{
     sync::{atomic::Ordering, Arc},
     time::Duration,
 };
+/// Codex reads CLAUDE.md in folders that have no AGENTS.md.
+const CODEX_RULES: &str = "project_doc_fallback_filenames=[\"CLAUDE.md\"]";
 pub fn root() -> PathBuf {
     std::env::var_os("WMUX_WORKERS_DIR")
         .filter(|s| !s.is_empty())
@@ -353,6 +355,8 @@ pub fn worker_output(args: &[String], prompt: &str, echo: bool) -> Result<i32, S
                 "exec",
                 "--skip-git-repo-check",
                 "-c",
+                CODEX_RULES,
+                "-c",
                 &format!("model_reasoning_effort=\"{effort}\""),
                 "-s",
                 &sandbox,
@@ -404,6 +408,8 @@ pub fn worker_output(args: &[String], prompt: &str, echo: bool) -> Result<i32, S
                 "codex",
                 "exec",
                 "--skip-git-repo-check",
+                "-c",
+                CODEX_RULES,
                 "-m",
                 &model,
                 "-c",

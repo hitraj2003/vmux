@@ -14,12 +14,15 @@ pub fn store() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
         .join("Wmux/reviews")
 }
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Baseline {
     folder: String,
     head: String,
     copies: HashMap<String, Option<Option<Vec<u8>>>>,
     started: f64,
+    /// Copies made just before each edit, by `claims::key`. They win over Git: another chat or the user may have
+    /// changed the file after this turn started, and that work is not this turn's.
+    pub copied: crate::claims::Copies,
 }
 fn read(p: &Path) -> Result<Option<Vec<u8>>, String> {
     match fs::read(p) {
@@ -28,7 +31,11 @@ fn read(p: &Path) -> Result<Option<Vec<u8>>, String> {
         Err(e) => Err(e.to_string()),
     }
 }
-pub fn begin(folder: &str) -> Option<Baseline> {
+/// What the folder looks like before a turn. Without Git only the copies made before each edit count.
+pub fn begin(folder: &str) -> Baseline {
+    with_git(folder).unwrap_or_else(|| Baseline { folder: folder.into(), started: now(), ..Default::default() })
+}
+fn with_git(folder: &str) -> Option<Baseline> {
     let started = now();
     let head = git(folder, &["rev-parse", "--verify", "-q", "HEAD"]).ok()?;
     let prefix = git(folder, &["rev-parse", "--show-prefix"]).ok()?;
@@ -72,6 +79,7 @@ pub fn begin(folder: &str) -> Option<Baseline> {
         head: String::from_utf8_lossy(&head.stdout).trim().into(),
         copies,
         started,
+        ..Default::default()
     })
 }
 fn before(base: &Baseline, name: &str) -> Result<Option<Option<Vec<u8>>>, String> {
@@ -208,8 +216,12 @@ pub fn finish_in(
         if kept.iter().any(|e: &Value| e["path"] == name) {
             continue;
         }
-        let Some(old) = before(base, &name)? else {
-            continue;
+        let (at, old) = match base.copied.get(&crate::claims::key(&path)) {
+            Some(copy) => copy.clone(),
+            None => match before(base, &name)? {
+                Some(old) => (base.started, old),
+                None => continue,
+            },
         };
         if path.exists()
             && (!path.is_file() || path.metadata().map_err(|e| e.to_string())?.len() > MAX_FILE)
@@ -227,7 +239,7 @@ pub fn finish_in(
                     .map_err(|e| e.to_string())?;
             }
         }
-        kept.push(json!({"path":name,"before":old.is_some(),"after":new.is_some()}));
+        kept.push(json!({"path":name,"before":old.is_some(),"after":new.is_some(),"at":at}));
         let (parts, left) = hunks(old.as_deref(), new.as_deref(), room)?;
         room = left;
         files.push(json!({"path":name,"created":old.is_none(),"hunks":parts}));
@@ -343,47 +355,128 @@ pub fn preview(description: &str) -> Option<Value> {
     }
     Some(json!({"path":name,"created":created,"hunks":parts}))
 }
+/// One file in the saved copies of a turn.
+struct Saved {
+    root: PathBuf,
+    name: String,
+    /// When `before` was the content. Reviews of older versions and of a restore have none.
+    at: Option<f64>,
+    before: Option<Vec<u8>>,
+    after: Option<Vec<u8>>,
+}
+fn known(review: &str) -> bool {
+    review.len() == 32 && review.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+fn saved(review: &str, store: &Path) -> Option<Vec<Saved>> {
+    let folder = store.join(known(review).then_some(review)?);
+    let data = read_json(folder.join("review.json"));
+    data["files"].as_array()?.iter().enumerate().map(|(number, e)| {
+        let side = |side: &str| if e[side] == true { fs::read(folder.join(format!("{number}.{side}"))).ok().map(Some) } else { Some(None) };
+        Some(Saved { root: PathBuf::from(s(&data["root"])), name: s(&e["path"]).into(), at: e["at"].as_f64(), before: side("before")?, after: side("after")? })
+    }).collect()
+}
+/// Puts files back to how they were before the first of these turns. `steps` are `{review, skip}`, oldest first; `skip`
+/// names files the user already rejected there. A file that does not look the way the last turn left it was changed by
+/// someone else: it is reported as "changed" and only written with `overwrite`. What is replaced is saved as a review of
+/// its own, so restoring that one brings everything back.
+pub fn restore(steps: &[Value], check: bool, overwrite: bool, store: &Path) -> Result<Value, String> {
+    struct Plan { root: PathBuf, name: String, path: PathBuf, then: Option<Vec<u8>>, last: Option<Vec<u8>>, mixed: bool, reviews: Vec<Value> }
+    let mut plans: Vec<Plan> = vec![];
+    let mut found: Vec<(String, Value, Saved)> = vec![];
+    let mut missing = 0;
+    for step in steps {
+        let Some(files) = saved(s(&step["review"]), store) else {
+            missing += 1;
+            continue;
+        };
+        for f in files {
+            if arr(&step["skip"]).iter().any(|n| *n == f.name) {
+                continue;
+            }
+            found.push((crate::claims::key(f.root.join(&f.name)), step["review"].clone(), f));
+        }
+    }
+    // An agent's turn ends before its parent's. When the parent changed the file first, the parent's copies already
+    // reach over the agent's.
+    let within: Vec<bool> = found.iter().enumerate().map(|(i, (key, _, f))| {
+        found[i + 1..].iter().any(|(k, _, later)| k == key && later.at.zip(f.at).is_some_and(|(later, own)| later < own))
+    }).collect();
+    let mut inner = vec![];
+    for ((key, review, f), within) in found.into_iter().zip(within) {
+        if within {
+            inner.push((key, review));
+        } else if let Some(plan) = plans.iter_mut().find(|p| crate::claims::key(&p.path) == key) {
+            // Changed by hand between two of the turns.
+            plan.mixed |= plan.last != f.before;
+            plan.last = f.after;
+            plan.reviews.push(review);
+        } else {
+            let path = f.root.join(&f.name);
+            plans.push(Plan { root: f.root, name: f.name, path, then: f.before, last: f.after, mixed: false, reviews: vec![review] });
+        }
+    }
+    for (key, review) in inner {
+        if let Some(plan) = plans.iter_mut().find(|p| crate::claims::key(&p.path) == key) {
+            plan.reviews.push(review);
+        }
+    }
+    let undo = store.join(id());
+    let (mut files, mut kept) = (vec![], vec![]);
+    for plan in &plans {
+        let now = read(&plan.path);
+        let linked = resolved(&plan.path) != absolute(&plan.path);
+        let mut state = match &now {
+            _ if linked => "failed",
+            Err(_) => "failed",
+            Ok(now) if *now == plan.then => "same",
+            Ok(now) if *now != plan.last || plan.mixed => "changed",
+            Ok(_) => "ready",
+        };
+        if !check && (state == "ready" || state == "changed" && overwrite) {
+            let now = now.unwrap_or_default();
+            // The path is absolute: agents of one chat can work in different folders.
+            kept.push(json!({"path":plan.path.to_string_lossy(),"before":now.is_some(),"after":plan.then.is_some()}));
+            // One file that fails must not hide the files already put back: they are only undone through the result.
+            let copied = fs::create_dir_all(&undo).and_then(|_| {
+                [("before", &now), ("after", &plan.then)].into_iter().filter_map(|(side, bytes)| Some((side, bytes.as_ref()?)))
+                    .try_for_each(|(side, bytes)| fs::write(undo.join(format!("{}.{side}", kept.len() - 1)), bytes))
+            }).map_err(|e| e.to_string())
+                .and_then(|_| write_json(undo.join("review.json"), &json!({"root":plan.root.to_string_lossy(),"files":kept})));
+            if copied.is_err() {
+                kept.pop();
+            }
+            let written = copied.is_ok() && match &plan.then {
+                Some(bytes) => plan.path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|_| fs::write(&plan.path, bytes)),
+                None => fs::remove_file(&plan.path),
+            }.is_ok();
+            state = if written { "restored" } else { "failed" };
+        }
+        files.push(json!({"path":plan.path.to_string_lossy(),"name":plan.name,"state":state,"reviews":plan.reviews}));
+    }
+    let mut result = json!({"files":files,"missing":missing});
+    if !kept.is_empty() {
+        result["undo"] = json!(undo.file_name().unwrap_or_default().to_string_lossy());
+    }
+    Ok(result)
+}
 pub fn decide(review: &str, name: &str, rejected: bool) -> Result<(), String> {
     decide_in(review, name, rejected, &store())
 }
 pub fn decide_in(review: &str, name: &str, rejected: bool, store: &Path) -> Result<(), String> {
-    if review.len() != 32
-        || !review
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    if !known(review) {
         return Err("Unknown review.".into());
     }
-    let folder = store.join(review);
-    let data = read_json(folder.join("review.json"));
-    let files = arr(&data["files"]);
-    let Some((number, e)) = files.iter().enumerate().find(|(_, e)| e["path"] == name) else {
+    let Some(file) = saved(review, store).into_iter().flatten().find(|f| f.name == name) else {
         return Err("The saved copies of this turn are gone.".into());
     };
-    let mut content = HashMap::new();
-    for side in ["before", "after"] {
-        let b = if e[side] == true {
-            Some(
-                fs::read(folder.join(format!("{number}.{side}")))
-                    .map_err(|_| "The saved copies of this turn are gone.".to_string())?,
-            )
-        } else {
-            None
-        };
-        content.insert(side, b);
-    }
-    let (now, then) = if rejected {
-        ("after", "before")
-    } else {
-        ("before", "after")
-    };
-    let path = Path::new(s(&data["root"])).join(name);
-    if resolved(&path) != absolute(&path) || read(&path)? != content[now] {
+    let (now, then) = if rejected { (file.after, file.before) } else { (file.before, file.after) };
+    let path = file.root.join(name);
+    if resolved(&path) != absolute(&path) || read(&path)? != now {
         return Err(format!(
             "{name} changed after this turn, so it was left alone."
         ));
     }
-    if let Some(bytes) = &content[then] {
+    if let Some(bytes) = &then {
         if let Some(p) = path.parent() {
             fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }

@@ -20,6 +20,9 @@ export function CommandPalette({ commands }: { commands: Command[] }) {
   const list = useRef<HTMLUListElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  // Cleared while drawing, not in an effect: the box can have the focus before an effect runs, and typing would add to the old text.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) { setWasOpen(open); if (open) { setQuery(""); setActive(0); } }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -34,7 +37,7 @@ export function CommandPalette({ commands }: { commands: Command[] }) {
   useEffect(() => {
     if (!open) return;
     opener.current = document.activeElement as HTMLElement | null;
-    setQuery(""); setActive(0); requestAnimationFrame(() => input.current?.focus());
+    requestAnimationFrame(() => input.current?.focus());
     // Escape closes from anywhere in the palette; Tab never leaves it (the search field is its only control).
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); }

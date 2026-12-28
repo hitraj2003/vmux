@@ -49,6 +49,8 @@ const mock = `(() => {
     if(command==='read_text')return files[fileKey] ?? ${JSON.stringify(after)};
     if(command==='write_text'){files[fileKey||args.path.replaceAll('\\\\','/')]=args.text;return;}
     if(command==='list_files')return ['a.ts','b.ts'];
+    if(command==='lsp_servers')return [];
+    if(command==='read_files')return {files:args.paths.flatMap(path=>{const real=Object.keys(files).find(name=>name.toLowerCase()===path.replaceAll('\\\\','/').toLowerCase());return real?[{path,real:path,text:files[real]}]:[]}),dirs:[]};
     if(command==='git_show')return args.rev==='commit'?'new revision\\n':args.rev==='parent'?'old revision\\n':${JSON.stringify(before)};
     if(command==='git_diff')return ${JSON.stringify(patch)};
     if(command==='git_stage')return;
@@ -57,7 +59,7 @@ const mock = `(() => {
     return null;
   },transformCallback:()=>1,unregisterCallback:()=>{},metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}}};
 })()`;
-const server = await createServer({ configFile: resolve("vite.config.ts"), server: { host: "127.0.0.1", port: 0 }, logLevel: "error", plugins: [{
+const server = await createServer({ configFile: resolve("vite.config.ts"), cacheDir: "node_modules/.vite-tests", server: { host: "127.0.0.1", port: 0 }, logLevel: "error", plugins: [{
   name: "file-feature-checks", configureServer(server) { server.middlewares.use(async (req, res, next) => {
     if (req.url !== "/__file_features") return next();
     res.setHeader("Content-Type", "text/html"); res.end(await server.transformIndexHtml(req.url, html));
@@ -93,7 +95,7 @@ try {
     return result.result.value;
   };
   const wait = async (expression, name) => {
-    const end = Date.now() + 20000;
+    const end = Date.now() + 12000;
     while (Date.now() < end) { if (await evaluate(expression)) return; await new Promise((resolve) => setTimeout(resolve, 100)); }
     throw new Error(`${name}: ${await evaluate("document.body.innerText")}\n${await evaluate("JSON.stringify(mock.errors)")}`);
   };
@@ -102,17 +104,21 @@ try {
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1100, height: 850, deviceScaleFactor: 1, mobile: false });
   await cdp("Page.navigate", { url: server.resolvedUrls.local[0] + "__file_features" });
   await wait("!!document.querySelector('.cm-language-error')", "worker diagnostics");
-  await click("Problems (1)");
+  await wait("[...document.querySelectorAll('footer button')].some(e=>e.textContent==='1 error')", "problem count");
+  await click("1 error");
   await wait("document.querySelector('section[aria-label=problems]')?.innerText.includes('TS2322')", "problem navigation");
   // Programmatic cursor placement uses CodeMirror's public EditorView lookup.
   await evaluate(`selectEditor(${source.indexOf("total")})`);
-  await click("References"); await wait("document.querySelector('section[aria-label=references]')?.innerText.includes('b.ts')", "semantic references");
-  await click("Rename");
+  const press = async (key, code, modifiers = 0) => { for (const type of ["rawKeyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code, modifiers }); };
+  await evaluate("document.querySelector('.cm-content').focus()");
+  await press("F12", 123, 8); await wait("document.querySelector('section[aria-label=references]')?.innerText.includes('b.ts')", "semantic references");
+  await evaluate("document.querySelector('.cm-content').focus()");
+  await press("F2", 113); await wait("!!document.querySelector('input[aria-label=\"New symbol name\"]')", "rename dialog");
   await evaluate(`(()=>{const el=document.querySelector('input[aria-label="New symbol name"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'sum');el.dispatchEvent(new Event('input',{bubbles:true}))})()`);
-  await click("Preview rename"); await wait("[...document.querySelectorAll('button')].some(e=>e.textContent==='Apply rename')", "rename preview");
-  await click("Apply rename"); await wait("document.querySelector('section[aria-label=edits]')?.innerText.includes('b.ts')", "cross-file buffer edits");
+  await click("Preview"); await wait("document.querySelector('ul[aria-label=\"Files to change\"]')?.innerText.includes('b.ts')", "rename preview");
+  await click("Rename"); await wait("document.querySelector('section[aria-label=edits]')?.innerText.includes('b.ts')", "cross-file buffer edits");
   assert.equal(await evaluate("mock.calls.filter(c=>c.command==='write_text').length"), 0);
-  await click("Save edited files");
+  await click("Save all");
   await wait("mock.files['C:/repo/b.ts'].includes('sum')", "rename save");
   await evaluate("show('inline')");
   await wait("document.querySelector('.cm-content')?.innerText.includes('blue')", "inline editor loads");
@@ -148,7 +154,7 @@ try {
   assert.equal(await evaluate("editorText()"), 'const color = "blue";');
   console.log("PASS inline edit preview, retry, Keep, and Stop");
   await evaluate("show('diff')"); await wait("document.body.innerText.includes('first change')", "working diff");
-  await evaluate("document.querySelector('button[aria-label=\"Next change\"]').click()"); await click("Stage selected hunk");
+  await evaluate("document.querySelector('button[aria-label=\"Next change\"]').click()"); await evaluate("document.querySelector('button[aria-label=\"Stage selected hunk\"]').click()");
   await wait("mock.calls.some(c=>c.command==='git_stage'&&c.args.hunk)", "stage selected hunk");
   assert.equal(await evaluate("mock.calls.find(c=>c.command==='git_stage').args.hunk.index"), 0);
   await evaluate("show('history')"); await wait("document.body.innerText.includes('Load older commits')", "history page");
@@ -159,7 +165,7 @@ try {
   assert.deepEqual(await evaluate("opened"), { path: "renamed.ts", revision: { before: "parent", after: "commit0", beforePath: "old.ts" } });
   await evaluate("show('revision')"); await wait("document.body.innerText.includes('new revision')", "revision diff");
   assert.ok(await evaluate("mock.calls.some(c=>c.command==='git_show'&&c.args.path==='old.ts'&&c.args.rev==='parent')"));
-  assert.equal(await evaluate("document.body.innerText.includes('Stage selected hunk')"), false);
+  assert.equal(await evaluate("!!document.querySelector('button[aria-label=\"Stage selected hunk\"]')"), false);
   assert.deepEqual(await evaluate("mock.errors"), []);
   const screenshot = await cdp("Page.captureScreenshot", { format: "png" });
   const screenshotPath = join(tmpdir(), "wmux-file-features.png");

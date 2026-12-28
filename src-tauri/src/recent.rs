@@ -29,7 +29,7 @@ pub async fn editor_projects() -> Vec<Project> {
 
 /// One entry per folder that still exists, most recent first.
 fn newest(mut found: Vec<Project>) -> Vec<Project> {
-    found.sort_by(|a, b| b.opened.cmp(&a.opened));
+    found.sort_by_key(|p| std::cmp::Reverse(p.opened));
     let mut seen = std::collections::HashSet::new();
     found.retain(|p| seen.insert(p.path.to_lowercase()));
     found.into_iter().filter(|p| Path::new(&p.path).is_dir()).take(MAX_PROJECTS).collect()

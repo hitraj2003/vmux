@@ -59,7 +59,7 @@ export function ModelPicker({ value, models, onChange, side, effort, onEffort }:
     onArrow={onEffort ? (option, by) => { const list = levels(option.value); if (list.length) setPending((p) => effortStep(carryEffort(p, list), list, by)); } : undefined}
     onChange={(model) => { onChange(model); onEffort?.(carryEffort(pending, levels(model))); }}
     footer={slider}
-    trigger={<>{provider && <ProviderIcon provider={provider} />}<span>{value}{shown ? <span className="text-muted-foreground"> · {label(shown)}</span> : null}</span></>} />;
+    trigger={<>{provider && <ProviderIcon provider={provider} />}<span>{value}{shown ? <span className="text-muted-foreground"> {label(shown)}</span> : null}</span></>} />;
 }
 
 const PERMISSION_INFO: Record<string, { icon: typeof Hand; description: string }> = {

@@ -412,6 +412,11 @@ body.resizing .pane-divider:active { background: var(--primary); }
 /* Terminal fills its tab with the terminal background, like Windows Terminal. */
 .terminal-host { background: var(--card); }
 .terminal-host .xterm-viewport { background-color: var(--card) !important; }
+/* The mark beside a command sits in the terminal's padding. */
+.command-mark { position: absolute; inset-block: 0; left: calc(-1 * var(--space-8)); width: var(--space-8); cursor: pointer; }
+.command-mark::before { content: ""; position: absolute; inset-block: 2px; left: 2px; width: 3px; border-radius: 1px; background: var(--border); }
+.command-mark:hover::before, .command-mark[data-current]::before { background: var(--primary); }
+.command-mark[data-failed]::before { background: var(--destructive); }
 
 /* Tab drag and drop: a translucent target shows where the tab lands. */
 .drop-zone {
@@ -467,7 +472,9 @@ body.resizing .pane-divider:active { background: var(--primary); }
 
 /* Tabs like Chrome: equal widths that shrink together; only at the smallest size does the strip scroll, without a scrollbar. */
 /* One width for every tab: opening or closing one never resizes the others. A full strip scrolls. */
-.tab-fit { flex: 0 0 calc(var(--space-48) * 3); }
+.tab-fit { flex: 0 0 calc(var(--space-48) * 3); min-width: 0; }
+/* The tab shows the hover; its title button must not draw a second box inside it. */
+[data-theme] .tab-fit > button[role="tab"]:hover { background-color: transparent; }
 .tab-strip { scrollbar-width: none; }
 .tab-strip::-webkit-scrollbar { display: none; }
 
@@ -486,11 +493,11 @@ body.resizing .pane-divider:active { background: var(--primary); }
 [data-theme="ai"] .wmux-code-editor { background: var(--background); }
 .wmux-code-editor .cm-editor {
   height: 100%; background: transparent; color: var(--foreground);
-  font-size: calc(var(--text-body-base) * var(--content-zoom, 1));
-  line-height: calc(var(--leading-body-base) * var(--content-zoom, 1));
+  font-size: calc(var(--editor-size, var(--text-body-base)) * var(--content-zoom, 1));
+  line-height: calc(20 / 14); /* The ratio of the body text tokens. */
 }
 .wmux-code-editor .cm-editor.cm-focused { outline: none; }
-.wmux-code-editor .cm-scroller { overflow: auto; font-family: Consolas, 'Cascadia Mono', 'Courier New', monospace; }
+.wmux-code-editor .cm-scroller { overflow: auto; font-family: var(--editor-font, Consolas), Consolas, 'Cascadia Mono', 'Courier New', monospace; line-height: inherit; }
 .wmux-code-editor .cm-content { padding: var(--space-4) 0; caret-color: var(--foreground); }
 .wmux-code-editor .cm-line { padding: 0 var(--space-4); }
 .wmux-code-editor .cm-gutters { background: transparent; color: var(--muted-foreground); border: 0; }
@@ -507,17 +514,83 @@ body.resizing .pane-divider:active { background: var(--primary); }
 .wmux-code-editor .cm-matchingBracket { background: var(--accent); outline: 1px solid var(--border); }
 .wmux-code-editor .cm-nonmatchingBracket { background: var(--destructive-bg); }
 .wmux-code-editor .cm-file-link { text-decoration: underline; cursor: pointer; }
+.wmux-code-editor .cm-trailingSpace { background-color: var(--destructive-bg); }
+/* CodeMirror puts panels at 300, above the dialogs of the app. */
+.wmux-code-editor .cm-editor .cm-panels { z-index: 2; }
 .wmux-code-editor .cm-panels { background: var(--card); color: var(--foreground); border-color: var(--border); }
-.wmux-code-editor .cm-search { padding: var(--space-4) var(--space-8); }
-.wmux-code-editor .cm-search label { margin-inline: var(--space-4); }
-.wmux-code-editor .cm-textfield, .wmux-code-editor .cm-button {
-  background: var(--card); color: var(--foreground); border: 1px solid var(--border);
-  border-radius: var(--radius-sm); padding: var(--space-4) var(--space-8); margin: 0 var(--space-4) var(--space-4) 0;
-  font-family: inherit; font-size: var(--text-body-small); line-height: var(--leading-body-small);
-}
-.wmux-code-editor .cm-button:hover { background: var(--accent); }
-.wmux-code-editor .cm-button:focus-visible, .wmux-code-editor .cm-textfield:focus { outline: 1px solid var(--ring); }
+/* Find and replace bar. */
+.cm-find { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4) var(--space-8); font-family: var(--font-sans, inherit); font-size: var(--text-body-small); line-height: var(--leading-body-small); }
+.cm-find-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+.cm-find-row[hidden] { display: none; }
+.cm-find-row + .cm-find-row { padding-left: calc(var(--space-24) + var(--space-4)); }
+.cm-find-input { flex: 0 1 calc(var(--space-64) * 4); min-width: calc(var(--space-64) * 2); background: var(--card); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-8); font: inherit; }
+.cm-find-input::placeholder { color: var(--muted-foreground); }
+.cm-find-input:focus { outline: 1px solid var(--ring); }
+.cm-find-input[aria-invalid="true"] { border-color: var(--destructive); }
+.cm-find-button { display: inline-flex; align-items: center; justify-content: center; min-width: var(--space-24); min-height: var(--space-24); padding: 0 var(--space-4); border-radius: var(--radius-sm); color: var(--muted-foreground); }
+.cm-find-button:hover { background: var(--accent); color: var(--foreground); }
+.cm-find-button:focus-visible { outline: 2px solid var(--ring); }
+.cm-find-button[aria-pressed="true"] { background: var(--accent); color: var(--primary); }
+.cm-find-button[aria-expanded="true"] svg { transform: rotate(90deg); }
+.cm-find-button svg { width: var(--space-16); height: var(--space-16); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.cm-find-count { min-width: calc(var(--space-64) + var(--space-16)); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+/* Sticky scroll: the blocks around the first visible line. */
+.cm-sticky { position: absolute; left: 0; z-index: 1; overflow: hidden; background: var(--card); border-bottom: 1px solid var(--border); font-family: var(--editor-font, Consolas), Consolas, 'Cascadia Mono', 'Courier New', monospace; }
+[data-theme="ai"] .cm-sticky { background: var(--background); }
+.cm-sticky-line { display: flex; cursor: pointer; white-space: pre; }
+.cm-sticky-line:hover { background: var(--accent); }
+.cm-sticky-number { flex: none; padding-right: var(--space-24); text-align: right; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.cm-sticky-text { min-width: 0; overflow: hidden; padding-left: var(--space-4); }
+/* The word at the cursor, wherever it is on screen. */
+.wmux-code-editor .cm-same-word { background: var(--accent); }
 .wmux-code-editor .cm-tooltip { background: var(--popover); color: var(--foreground); border-color: var(--border); }
+.wmux-code-editor .cm-tooltip { border-radius: var(--radius-sm); font-size: var(--text-body-small); line-height: var(--leading-body-small); }
+.wmux-code-editor .cm-tooltip.cm-tooltip-autocomplete > ul { font-family: inherit; max-height: calc(var(--space-64) * 4); }
+.wmux-code-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: var(--space-4) var(--space-8); }
+.wmux-code-editor .cm-tooltip-autocomplete ul li[aria-selected] { background: var(--accent); color: var(--foreground); }
+.wmux-code-editor .cm-completionMatchedText { text-decoration: none; font-weight: 600; }
+.wmux-code-editor .cm-completionDetail { color: var(--muted-foreground); font-style: normal; }
+.wmux-code-editor .cm-completionInfo { padding: 0; }
+.cm-kind { display: inline-block; width: var(--space-16); color: var(--muted-foreground); font-family: Consolas, monospace; }
+.cm-describe { max-width: calc(var(--space-64) * 8); max-height: calc(var(--space-64) * 5); overflow: auto; padding: var(--space-8); }
+.cm-describe pre { font-family: Consolas, 'Cascadia Mono', monospace; white-space: pre-wrap; }
+.cm-describe code { font-family: Consolas, 'Cascadia Mono', monospace; background: var(--muted); border-radius: var(--radius-sm); }
+.cm-describe-text { white-space: pre-wrap; }
+.cm-describe > * + * { margin-top: var(--space-8); }
+.cm-describe-more { color: var(--muted-foreground); }
+/* Parameter names and types inside the text. */
+.cm-hint { padding: 0 var(--space-4); border-radius: var(--radius-sm); background: var(--muted); color: var(--muted-foreground); font-size: 0.85em; }
+.cm-hint-before { margin-left: var(--space-4); }
+.cm-hint-after { margin-right: var(--space-4); }
+.cm-definition-link { text-decoration: underline; color: var(--primary); cursor: pointer; }
+.cm-language-error { text-decoration: underline wavy var(--destructive); text-underline-offset: 0.2em; }
+.cm-language-warning { text-decoration: underline wavy var(--warning); text-underline-offset: 0.2em; }
+.cm-language-info { text-decoration: underline dotted var(--muted-foreground); text-underline-offset: 0.2em; }
+.cm-language-unused { opacity: 0.6; }
+.wmux-code-editor .cm-diagnostic { border-left: 0; padding: var(--space-4) var(--space-8); }
+.wmux-code-editor .cm-diagnosticText { white-space: pre-wrap; }
+.wmux-code-editor .cm-diagnosticSource { color: var(--muted-foreground); font-size: inherit; opacity: 1; }
+.wmux-code-editor .cm-diagnosticAction, .cm-inline-button { background: transparent; color: var(--primary); border-radius: var(--radius-sm); padding: 0 var(--space-4); margin: 0; font-size: var(--text-body-small); cursor: pointer; }
+.cm-inline-button:hover, .wmux-code-editor .cm-diagnosticAction:hover { background: var(--accent); }
+.cm-inline-button:focus-visible { outline: 2px solid var(--ring); }
+/* Indentation guides: a line per level, drawn behind the text. */
+.cm-guides { background-image: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px calc(var(--guide-size) * 1ch)); background-size: calc(var(--guides) * var(--guide-size) * 1ch) 100%; background-repeat: no-repeat; background-origin: content-box; }
+/* Git marks beside changed lines; a click shows the old text. */
+.wmux-code-editor .cm-changes { width: var(--space-4); }
+.wmux-code-editor .cm-changes .cm-gutterElement { padding: 0; cursor: pointer; }
+.cm-change { height: 100%; }
+.cm-change-add { background: var(--status-active); }
+.cm-change-mod { background: var(--status-review); }
+.cm-change-del { border-top: 2px solid var(--destructive); }
+.cm-old-lines { background: var(--destructive-bg); }
+.cm-inline-bar { display: flex; align-items: center; gap: var(--space-8); font-size: var(--text-body-small); line-height: var(--leading-body-small); }
+.cm-inline-bar > span { flex: 1; color: var(--muted-foreground); }
+.cm-conflict-bar { padding: var(--space-4); font-family: var(--font-sans, inherit); }
+.cm-conflict-mark { color: var(--muted-foreground); background: var(--muted); }
+.cm-conflict-current { background: var(--status-active-bg); }
+.cm-conflict-incoming { background: color-mix(in srgb, var(--primary) 14%, transparent); }
+.cm-conflict-base { opacity: 0.6; }
+.cm-blame { color: var(--muted-foreground); margin-left: var(--space-32); font-style: italic; opacity: 0.8; pointer-events: none; }
 .wmux-code-editor .cm-foldPlaceholder {
   background: var(--muted); color: var(--muted-foreground); border: 1px solid var(--border);
   border-radius: var(--radius-sm); padding: 0 var(--space-4); margin: 0 var(--space-4);
@@ -534,4 +607,6 @@ body.resizing .pane-divider:active { background: var(--primary); }
 [data-theme="glass"] .surface-raised:has(textarea) { background: color-mix(in srgb, var(--card) var(--glass-pane-alpha, 74%), transparent); backdrop-filter: none; border-color: var(--border); }
 /* The editor and the terminal show the pane's own glass. */
 [data-theme="glass"] .wmux-code-editor { background: transparent; }
+/* A see-through pane has no colour to repeat, so rows blur under the header instead. */
+[data-theme="glass"] .tree-header:not(:hover) { background: transparent; backdrop-filter: blur(var(--space-16)); }
 [data-theme="glass"] .terminal-host .xterm-viewport { background-color: transparent !important; }

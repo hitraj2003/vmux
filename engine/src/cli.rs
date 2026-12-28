@@ -27,6 +27,10 @@ pub fn dispatch(args: &[String]) -> bool {
             );
             true
         }
+        Some("claim-hook") => {
+            crate::claims::hook_main();
+            true
+        }
         _ => false,
     }
 }

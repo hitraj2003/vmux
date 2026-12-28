@@ -138,7 +138,7 @@ mod diagnostic_tests {
         let input = json!({"command":"echo first\necho second"});
         let events = parser.event(&json!({"type":"assistant", "message":{"content":[
             {"type":"tool_use", "id":"one", "name":"Bash", "input":input} ]}}));
-        assert!(events.iter().any(|event| event["input"] == input.to_string()));
+        assert!(events.iter().any(|event| event["input"].as_str() == Some(input.to_string().as_str())));
         let events = parser.event(&json!({"type":"user", "message":{"content":[
             {"tool_use_id":"one", "is_error":true, "content":"failed\nfull explanation"} ]}}));
         assert_eq!(events[0]["errorText"], "failed\nfull explanation");

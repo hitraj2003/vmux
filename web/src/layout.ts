@@ -32,7 +32,11 @@ export interface WorkspaceState { id: string; folders: string[]; name?: string; 
   /** The work area: a pane in the tree that can be closed (hidden, its tabs stay alive) and opened again. */
   area?: { pane: string; open: boolean } | null;
   /** Width share the work area last had, for when it is closed for good and opened again. */
-  areaShare?: number }
+  areaShare?: number;
+  /** The same for the list views (Files, Changes, Search, History), which need less room than a page or a task. */
+  listShare?: number;
+  /** Which of the two widths the work area has now. */
+  areaKind?: "list" | "wide" }
 export interface Layouts { workspaces: WorkspaceState[]; active: string | null }
 
 const pathKey = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -113,12 +117,23 @@ function shareOf(root: Node, paneId: string): number | undefined {
   return i < 0 ? undefined : root.sizes[i] / root.sizes.reduce((a, b) => a + b, 0);
 }
 
+/** A sidebar's width until it is dragged to another. */
+const listWidth = () => Math.min(0.45, 320 / (typeof window === "undefined" ? 1440 : window.innerWidth || 1440));
+const kindOf = (pane: Pane): "list" | "wide" => (pane.surfaces.find((s) => s.id === pane.active)?.kind === "side" ? "list" : "wide");
+/** Gives a pane of the outermost row a width share; the other panes keep their proportions. */
+function setShare(root: Node, paneId: string, share: number): Node {
+  const now = shareOf(root, paneId);
+  if (now === undefined || root.type !== "split" || now >= 1) return root;
+  const total = root.sizes.reduce((a, b) => a + b, 0);
+  return { ...root, sizes: root.sizes.map((x, i) => (root.children[i].id === paneId ? share : (x / total) * (1 - share) / (1 - now))) };
+}
+
 /** Shows a view in the work area, making the area when it has none. */
 export function openArea(ws: WorkspaceState, surface: Surface, left: boolean, focus = true): WorkspaceState {
   const known = ws.area && findPane(ws.root, ws.area.pane);
   if (known) return { ...ws, area: { pane: known.id, open: true }, focused: known.id, root: addSurface(ws.root, known.id, surface) };
   const pane = newPane(surface);
-  return { ...ws, root: addAtSide(ws.root, pane, left, ws.areaShare), area: { pane: pane.id, open: true }, focused: focus ? pane.id : ws.focused };
+  return { ...ws, root: addAtSide(ws.root, pane, left, kindOf(pane) === "list" ? ws.listShare ?? listWidth() : ws.areaShare), areaKind: kindOf(pane), area: { pane: pane.id, open: true }, focused: focus ? pane.id : ws.focused };
 }
 
 /** Moves the work area to the left or right edge. */
@@ -133,9 +148,16 @@ export function fixArea(ws: WorkspaceState): WorkspaceState {
   if (!ws.area) return ws;
   const list = panes(ws.root), id = ws.area.pane;
   if (!list.some((p) => p.id === id)) return { ...ws, area: null };
-  const share = shareOf(ws.root, id);
-  let next = share === undefined || share === ws.areaShare ? ws : { ...ws, areaShare: share };
-  if (list.length === 1) next = { ...next, root: addAtSide(ws.root, newPane(newSurface.start()), true, 1 - (ws.areaShare ?? 0.45)), zoomed: undefined };
+  const share = shareOf(ws.root, id), kind = kindOf(list.find((p) => p.id === id)!);
+  let next = ws;
+  if (kind !== ws.areaKind) {
+    // Another kind of view: the area takes the width that kind had. A layout from before there were two keeps a width that was dragged.
+    const old = ws.areaKind ? undefined : ws.areaShare ?? share;
+    const dragged = old && Math.abs(old - 0.45) > 0.01 ? old : undefined;
+    const width = kind === "list" ? ws.listShare ?? dragged ?? listWidth() : ws.areaShare ?? dragged ?? 0.45;
+    next = { ...ws, areaKind: kind, [kind === "list" ? "listShare" : "areaShare"]: width, root: setShare(ws.root, id, width) };
+  } else if (share !== undefined && share !== (kind === "list" ? ws.listShare : ws.areaShare)) next = { ...ws, [kind === "list" ? "listShare" : "areaShare"]: share };
+  if (list.length === 1) next = { ...next, root: addAtSide(ws.root, newPane(newSurface.start()), true, 1 - ((kind === "list" ? next.listShare : next.areaShare) ?? 0.45)), zoomed: undefined };
   if (!next.area!.open && next.focused === id) next = { ...next, focused: panes(next.root).find((p) => p.id !== id)!.id };
   return !next.area!.open && next.zoomed === id ? { ...next, zoomed: undefined } : next;
 }

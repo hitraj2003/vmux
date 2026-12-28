@@ -1,7 +1,8 @@
 // A delegated worker (Codex CLI or Claude CLI started through the Rust worker command) shown like a task:
 // the prompt and replies as messages, the agent's text as answers, commands folded, hook noise hidden,
 // and a reply box that resumes the same agent session.
-import { ArrowUp, ChevronRight, Cpu, Square, SquareTerminal } from "lucide-react";
+import { ArrowUp, Check, ChevronRight, Copy, Cpu, Square, SquareTerminal } from "lucide-react";
+import { IconButton } from "./icon-button";
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -141,9 +142,9 @@ function Exec({ text }: { text: string }) {
         <span className="min-w-0 flex-1 truncate font-mono">{shown}</span>
         <span className={cn(ok ? "text-active" : failed ? "text-destructive" : "")}>{ok ? "ran" : failed ? "failed" : ""}</span>
       </button>
-      {open && <div className="border-t line p-2 text-small"><button className="interactive rounded-md p-2 text-primary" onClick={async () => {
+      {open && <div className="border-t line p-2 text-small"><IconButton label="Copy diagnostic" icon={copied === "Copied" ? Check : Copy} onClick={async () => {
         try { await navigator.clipboard.writeText(text); setCopied("Copied"); } catch { setCopied("Copy failed"); }
-      }}>Copy diagnostic</button><span role="status">{copied}</span><pre tabIndex={0} className="max-h-72 overflow-auto font-mono text-small whitespace-pre-wrap wrap-anywhere">{text}</pre></div>}
+      }} /><span role="status">{copied}</span><pre tabIndex={0} className="max-h-72 overflow-auto font-mono text-small whitespace-pre-wrap wrap-anywhere">{text}</pre></div>}
     </div>
   );
 }
@@ -193,9 +194,9 @@ export function WorkerView({ worker, from, onReply, onStop }: { worker?: Worker;
         <div className="min-w-0 flex-1">
           <p className="truncate text-body font-medium">{meta.title}</p>
           <p className="truncate text-tiny text-muted-foreground">
-            {meta.provider === "codex" ? "Codex" : "Claude"} worker · {meta.model} · {meta.effort} · {meta.sandbox}
-            {from ? <> · delegated from <button onClick={from.open} className="interactive rounded-sm text-primary underline-offset-2 hover:underline">{from.title}</button></>
-              : <> · started outside a Vmux chat</>}
+            {meta.provider === "codex" ? "Codex" : "Claude"} worker, {meta.model}, {meta.effort}, {meta.sandbox}
+            {from ? <>, delegated from <button onClick={from.open} className="interactive rounded-sm text-primary underline-offset-2 hover:underline">{from.title}</button></>
+              : <>, started outside a Vmux chat</>}
           </p>
         </div>
         <span className={cn("flex items-center gap-1 rounded-sm px-2 py-0.5 text-tiny", running ? "bg-primary text-primary-foreground" : status?.status === "done" ? "bg-active-bg text-active" : status?.status === "stopped" ? "bg-muted text-muted-foreground" : "bg-destructive-bg text-destructive")}>

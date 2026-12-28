@@ -1,6 +1,7 @@
 // Toasts for events that need the user while they look at another task.
 import { AnimatePresence, motion } from "motion/react";
-import { X } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
+import { IconButton } from "./icon-button";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { spring } from "../ui";
@@ -63,15 +64,15 @@ export function NotificationHistory() {
     {!notices.length && <p className="p-2 text-small text-muted-foreground">No notifications.</p>}
     <ul className="flex flex-col gap-2">{[...notices].reverse().map((n) => <li key={n.id} className="rounded-md border line bg-popover p-2">
       <p className={cn("text-small font-medium", n.tone === "error" && "text-destructive")}>{n.title}</p>
-      <p className="text-tiny text-muted-foreground">{n.source} · <time dateTime={new Date(n.at).toISOString()}>{new Date(n.at).toLocaleString()}</time></p>
+      <p className="text-tiny text-muted-foreground">{n.source}, <time dateTime={new Date(n.at).toISOString()}>{new Date(n.at).toLocaleString()}</time></p>
       {n.body && <details className="text-small"><summary className="interactive cursor-pointer">Details</summary><pre className="max-h-64 select-text overflow-auto whitespace-pre-wrap text-tiny [overflow-wrap:anywhere]">{n.body}</pre></details>}
-      <div className="flex flex-wrap gap-2 text-tiny">
-        <button className="interactive text-primary" onClick={async () => {
+      <div className="flex flex-wrap items-center gap-2 text-tiny">
+        <IconButton label={`Copy ${n.title}`} icon={Copy} onClick={async () => {
           try { await navigator.clipboard.writeText([n.title, n.body].filter(Boolean).join("\n")); setCopied("Copied"); }
           catch { setCopied("Copy failed. Select and copy the details."); }
-        }}>Copy</button>
+        }} />
         {n.action && <button className="interactive text-primary" onClick={() => n.action!.run()}>{n.action.label}</button>}
-        <button className="interactive text-muted-foreground" aria-label={`Dismiss ${n.title}`} onClick={() => dismiss(n.id)}>Dismiss</button>
+        <IconButton label={`Dismiss ${n.title}`} icon={X} onClick={() => dismiss(n.id)} />
       </div>
     </li>)}</ul>
     <p role="status" className="text-tiny text-muted-foreground">{copied}</p>
@@ -83,6 +84,7 @@ function ToastItem({ t, dismiss }: { t: Toast; dismiss: (id: number) => void }) 
   const [focused, setFocused] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [copied, setCopied] = useState(false);
   const remaining = useRef(t.tone === "attention" ? 8000 : 4000);
   const paused = hovered || focused || expanded;
   useEffect(() => {
@@ -112,10 +114,10 @@ function ToastItem({ t, dismiss }: { t: Toast; dismiss: (id: number) => void }) 
         <details onToggle={(e) => setExpanded(e.currentTarget.open)}>
           <summary className="interactive cursor-pointer text-primary">Details</summary>
           <pre className="max-h-64 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{t.body}</pre>
-          <button className="interactive text-primary hover:underline" onClick={async (e) => {
-            try { const button = e.currentTarget; await navigator.clipboard.writeText(t.body!); button.textContent = "Copied"; }
+          <IconButton label={copied ? "Copied" : "Copy details"} icon={copied ? Check : Copy} onClick={async () => {
+            try { await navigator.clipboard.writeText(t.body!); setCopied(true); }
             catch { setCopyFailed(true); }
-          }}>Copy details</button>
+          }} />
           {copyFailed && <p role="status">Copy failed. Select and copy the details above.</p>}
         </details>
       </div>}

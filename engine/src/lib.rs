@@ -1,5 +1,6 @@
 //! Headless Vmux engine. Hosts exchange JSON values over channels; the CLI uses JSON lines.
 pub mod broker;
+pub mod claims;
 pub mod codex;
 pub mod cli;
 pub mod discovery;
@@ -44,6 +45,7 @@ pub struct State {
     closing: Mutex<std::collections::HashSet<String>>,
     pub codex: Mutex<Option<Arc<codex::Server>>>,
     codex_chats: Mutex<HashMap<String, codex::Chat>>,
+    pub claims: claims::Claims,
 }
 impl State {
     pub fn emit(&self, v: Value) {
@@ -54,6 +56,9 @@ impl State {
             v["id"] = json!(task);
         }
         if v["kind"] == "files" {
+            for path in arr(&v["files"]) {
+                self.claims.note(task, s(&path));
+            }
             if let Ok(mut edited) = self.edited.lock() {
                 edited
                     .entry(task.into())
@@ -197,7 +202,8 @@ impl State {
             .ok()
             .and_then(|mut e| e.remove(task))
             .unwrap_or_default();
-        if let Some(base) = baseline {
+        if let Some(mut base) = baseline {
+            base.copied = self.claims.copies(task);
             if !files.is_empty() {
                 match review::finish(&base, &files) {
                     Ok(Some(mut event)) => {
@@ -209,6 +215,8 @@ impl State {
                 }
             }
         }
+        // Only now may a waiting chat change these files: the review above read what this turn left.
+        self.claims.end(task);
         if let Ok(mut p) = self.pending.lock() {
             p.retain(|_, (owner, _, _)| owner != task);
         }
@@ -241,11 +249,13 @@ impl State {
             "ask" => &["id", "model", "folder", "prompt"],
             "cancel" | "close" => &["id"],
             "review" => &["id", "review", "path", "rejected"],
+            "restore" => &["id", "request", "steps"],
             "attach" => &["id", "name", "data"],
             "approve" | "delegate_result" => &["request"],
             "browser_result" => &["request", "result"],
             "commit_message" => &["id", "folder"],
             "sessions" | "status" => &["folder"],
+            "history" => &["id", "provider", "session", "folder"],
             "worker_reply" | "worker_stop" => &["worker"],
             "references" => &["id", "name", "folder"],
             "agent_action" => &["id", "action", "agent"],
@@ -274,6 +284,7 @@ impl State {
                         login::sync_instructions();
                         let task = s(&c["id"]);
                         let turn = self.register(task);
+                        self.claims.begin(task, s(&c["title"]), s(&c["parent"]));
                         self.task_emit(task, json!({"kind":"started", "provider":provider}));
                         let state = self.clone();
                         std::thread::spawn(move || provider::run(state, c, turn, provider, model, mode));
@@ -335,6 +346,16 @@ impl State {
                     .err().unwrap_or_default();
                 self.task_emit(s(&c["id"]), json!({"kind":"reviewed", "review":c["review"], "path":c["path"], "rejected":c["rejected"] == true, "error":error}));
             }
+            "restore" => {
+                let state = self.clone();
+                std::thread::spawn(move || {
+                    let mut event = review::restore(&arr(&c["steps"]), c["check"] == true, c["overwrite"] == true, &review::store())
+                        .unwrap_or_else(|error| json!({"error":error}));
+                    event["kind"] = json!("restored");
+                    event["request"] = c["request"].clone();
+                    state.task_emit(s(&c["id"]), event);
+                });
+            }
             "attach" => {
                 let event = match events::save_workspace_attachment(s(&c["name"]), s(&c["data"]), s(&c["folder"])) {
                     Ok(path) => json!({"kind":"attached", "path":path}),
@@ -368,7 +389,7 @@ impl State {
                 });
             }
             "status" => self.emit(json!({"id":"", "kind":"status", "folder":c["folder"], "status":git_status(s(&c["folder"]))})),
-            "skills" | "sessions" | "agents" | "agent_action" | "references" | "commit_message" => {
+            "skills" | "sessions" | "history" | "agents" | "agent_action" | "references" | "commit_message" => {
                 let state = self.clone();
                 std::thread::spawn(move || state.background(c));
             }
@@ -393,6 +414,10 @@ impl State {
             "folder":folder,
             "sessions":discovery::sessions(folder)}
             )),
+            "history" => {
+                let (messages, more) = discovery::history(s(&c["provider"]), s(&c["session"]), folder);
+                self.emit(json!({"id":c["id"], "kind":"history", "messages":messages, "more":more}));
+            }
             "agents" => self.agents(folder),
             "agent_action" => {
                 let (code, text) = discovery::agent_action(&c);
@@ -622,6 +647,7 @@ pub fn start() -> (Sender<Value>, Receiver<Value>) {
         closing: Mutex::new(Default::default()),
         codex: Mutex::new(None),
         codex_chats: Mutex::new(HashMap::new()),
+        claims: Default::default(),
     });
     let watcher = state.clone();
     std::thread::spawn(move || workers::watch(watcher));

@@ -153,85 +153,105 @@ fn lines(path: &Path, limit: usize) -> Vec<Value> {
         .collect()
 }
 
-fn messages(path: &Path, claude: bool, limit: usize) -> Vec<(String, String)> {
-    let mut out = vec![];
-    for e in lines(path, limit) {
-        if claude {
-            if ["user", "assistant"].contains(&s(&e["type"])) && e["isMeta"] != true {
-                let t = text(&e["message"]["content"]);
-                if !t.trim().is_empty() {
-                    out.push((s(&e["type"]).into(), t));
-                }
-            }
-        } else {
-            let p = &e["payload"];
-            if p["type"] == "message" && ["user", "assistant"].contains(&s(&p["role"])) {
-                let t = text(&p["content"]);
-                if !t.trim().is_empty() {
-                    out.push((s(&p["role"]).into(), t));
-                }
-            }
+/// One chat line of a saved session file: who wrote it and the text.
+fn message(e: &Value, claude: bool) -> Option<(String, String)> {
+    let (role, content) = if claude {
+        if e["isMeta"] == true {
+            return None;
         }
+        (s(&e["type"]), &e["message"]["content"])
+    } else {
+        let p = &e["payload"];
+        if p["type"] != "message" {
+            return None;
+        }
+        (s(&p["role"]), &p["content"])
+    };
+    if !["user", "assistant"].contains(&role) {
+        return None;
     }
-    out
+    let t = text(content);
+    (!t.trim().is_empty()).then(|| (role.into(), t))
+}
+fn messages(path: &Path, claude: bool, limit: usize) -> Vec<(String, String)> {
+    lines(path, limit).iter().filter_map(|e| message(e, claude)).collect()
 }
 fn is_prompt(t: &str) -> bool {
     let t = t.trim();
     !t.is_empty() && !t.starts_with('<') && !cut(t, 200).contains("AGENTS.md")
 }
-fn title(path: &Path, claude: bool) -> String {
-    messages(path, claude, 400)
-        .into_iter()
-        .find(|(r, t)| r == "user" && is_prompt(t))
-        .map(|(_, t)| cut(&t.split_whitespace().collect::<Vec<_>>().join(" "), 140))
-        .unwrap_or_default()
+/// The first prompt of a session file, and the program that wrote it. Stops reading once both are known.
+fn about(path: &Path, claude: bool) -> (String, String) {
+    let Ok(file) = fs::File::open(path) else {
+        return Default::default();
+    };
+    let mut by = String::new();
+    for e in BufReader::new(file).lines().take(400).map_while(Result::ok).filter_map(|l| serde_json::from_str::<Value>(&l).ok()) {
+        if by.is_empty() {
+            by = if e["isSidechain"] == true { "sidechain" } else { s(&e["entrypoint"]) }.into();
+        }
+        if let Some((_, t)) = message(&e, claude).filter(|(r, t)| r == "user" && is_prompt(t)) {
+            return (cut(&t.split_whitespace().collect::<Vec<_>>().join(" "), 140), by);
+        }
+    }
+    (String::new(), by)
 }
-fn newest(mut paths: Vec<PathBuf>, limit: usize) -> Vec<PathBuf> {
-    paths.sort_by(|a, b| modified(b).total_cmp(&modified(a)));
-    paths.truncate(limit);
-    paths
-}
+/// Every saved chat of a folder, newest first: Vmux's own, then those of the user's Claude Code and Codex.
+/// Scripted runs outside Vmux (`claude -p`, `codex exec`, subagents) are left out: nobody typed them.
 pub fn sessions(folder: &str) -> Value {
-    let mut out = vec![];
-    for p in newest(
-        entries(claude_dir(folder))
-            .into_iter()
-            .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
-            .collect(),
-        30,
-    ) {
-        let t = title(&p, true);
-        if !t.is_empty() {
-            out.push(json!({"provider":"Claude Code","id":p.file_stem().unwrap_or_default().to_string_lossy(),"title":t,"updated":modified(&p)}));
-        }
+    let own = personal_claude_home();
+    let mut out = claude_sessions(&claude_home(), folder, claude_home() == own);
+    out.extend(codex_sessions(&codex_home(), folder, codex_home() == personal_codex_home()));
+    if claude_home() != own {
+        out.extend(claude_sessions(&own, folder, true));
     }
-    for p in newest(walk(&codex_home().join("sessions"), "jsonl"), 400) {
-        let m = lines(&p, 1).first().cloned().unwrap_or_default()["payload"].clone();
-        let a = resolved(s(&m["cwd"])).to_string_lossy().to_string();
-        let b = resolved(folder).to_string_lossy().to_string();
-        if if cfg!(windows) {
-            a.to_lowercase() != b.to_lowercase()
-        } else {
-            a != b
-        } {
-            continue;
-        }
-        let t = title(&p, false);
-        if !t.is_empty() && !s(&m["id"]).is_empty() {
-            out.push(json!({"provider":"Codex","id":m["id"],"title":t,"updated":modified(&p)}));
-        }
-        if out.len() >= 60 {
-            break;
-        }
+    if codex_home() != personal_codex_home() {
+        out.extend(codex_sessions(&personal_codex_home(), folder, true));
     }
-    out.sort_by(|a, b| {
-        b["updated"]
-            .as_f64()
-            .unwrap_or(0.)
-            .total_cmp(&a["updated"].as_f64().unwrap_or(0.))
-    });
-    out.truncate(30);
+    // A chat continued in Vmux is in both places; Vmux's copy came first and is the one kept.
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|v| seen.insert(format!("{} {}", s(&v["provider"]), s(&v["id"]))));
+    out.sort_by(|a, b| b["updated"].as_f64().unwrap_or(0.).total_cmp(&a["updated"].as_f64().unwrap_or(0.)));
     json!(out)
+}
+fn claude_sessions(root: &Path, folder: &str, personal: bool) -> Vec<Value> {
+    entries(claude_project(root, folder))
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "jsonl"))
+        .filter_map(|p| {
+            let (title, by) = about(&p, true);
+            if title.is_empty() || personal && (by.starts_with("sdk") || by == "sidechain") {
+                return None;
+            }
+            let source = match by.as_str() {
+                _ if !personal => "Vmux",
+                "claude-vscode" => "VS Code",
+                "claude-desktop" => "Claude app",
+                _ => "Terminal",
+            };
+            Some(json!({"provider":"Claude Code","id":p.file_stem().unwrap_or_default().to_string_lossy(),"title":title,"updated":modified(&p),"source":source}))
+        })
+        .collect()
+}
+fn codex_sessions(root: &Path, folder: &str, personal: bool) -> Vec<Value> {
+    let key = |p: &str| {
+        let p = resolved(p).to_string_lossy().to_string();
+        if cfg!(windows) { p.to_lowercase() } else { p }
+    };
+    let wanted = key(folder);
+    walk(&root.join("sessions"), "jsonl")
+        .into_iter()
+        .filter_map(|p| {
+            let m = lines(&p, 1).first()?["payload"].clone();
+            let by = s(&m["originator"]);
+            if s(&m["id"]).is_empty() || personal && (by == "codex_exec" || m["source"].is_object()) || key(s(&m["cwd"])) != wanted {
+                return None;
+            }
+            let title = about(&p, false).0;
+            let source = if !personal || by == "wmux" { "Vmux" } else { "Terminal" };
+            (!title.is_empty()).then(|| json!({"provider":"Codex","id":m["id"],"title":title,"updated":modified(&p),"source":source}))
+        })
+        .collect()
 }
 fn codex_transcript(root: &Path, session: &str) -> Option<PathBuf> {
     let suffix = format!("-{session}.jsonl");
@@ -240,8 +260,8 @@ fn codex_transcript(root: &Path, session: &str) -> Option<PathBuf> {
     })
 }
 
-/// Import a single session requested by a saved Vmux task. Personal sessions are
-/// otherwise invisible to Vmux and their files are never modified.
+/// Copy one of the user's own sessions into the Vmux profile when a chat continues it.
+/// The original file is never modified.
 pub fn import_session(provider: &str, session: &str, folder: &str) -> Result<(), String> {
     if wmux_profiles().is_none()
         || !matches!(provider, "Claude Code" | "Codex")
@@ -280,7 +300,63 @@ pub fn import_session(provider: &str, session: &str, folder: &str) -> Result<(),
             result => result,
         }
     };
-    copy().map_err(|e| format!("Could not import the earlier Vmux session: {e}"))
+    copy().map_err(|e| format!("Could not copy the earlier chat into Vmux: {e}"))
+}
+/// How much text of an old chat is shown. Vmux saves shown messages, and its storage is small.
+const SHOWN: usize = 150_000;
+/// The messages of a saved chat for the screen: `{role, text, at}`, oldest first, and whether older ones were left out.
+pub fn history(provider: &str, session: &str, folder: &str) -> (Vec<Value>, bool) {
+    if session.is_empty() || !session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return (vec![], false);
+    }
+    let claude = provider == "Claude Code";
+    let path = if claude {
+        let name = format!("{session}.jsonl");
+        [claude_home(), personal_claude_home()].iter().map(|root| claude_project(root, folder).join(&name)).find(|p| p.is_file())
+    } else {
+        codex_transcript(&codex_home(), session).or_else(|| codex_transcript(&personal_codex_home(), session))
+    };
+    let Some(file) = path.and_then(|p| fs::File::open(p).ok()) else {
+        return (vec![], false);
+    };
+    // One entry per line: its id, the line it follows, and the message if it is one.
+    let mut chain: Vec<(String, String, Option<Value>)> = vec![];
+    for e in BufReader::new(file).lines().map_while(Result::ok).filter_map(|l| serde_json::from_str::<Value>(&l).ok()) {
+        if e["isSidechain"] == true || claude && s(&e["uuid"]).is_empty() {
+            continue;
+        }
+        let shown = message(&e, claude).filter(|(role, t)| e["isCompactSummary"] != true && (role == "assistant" || is_prompt(t))).map(|(role, t)| {
+            let t = if role == "user" { t.split("\n\nRules for files in ").next().unwrap_or_default() } else { &t };
+            json!({"role":role,"text":t.trim(),"at":e["timestamp"]})
+        });
+        let after = e["parentUuid"].as_str().or(e["logicalParentUuid"].as_str()).unwrap_or_default();
+        chain.push((s(&e["uuid"]).into(), after.into(), shown));
+    }
+    // Claude keeps parts the user went back from in the same file: follow the links from the last line.
+    if claude {
+        let at: std::collections::HashMap<&str, usize> = chain.iter().enumerate().map(|(i, l)| (l.0.as_str(), i)).collect();
+        let mut keep = vec![false; chain.len()];
+        let mut next = chain.len().checked_sub(1);
+        while let Some(i) = next {
+            keep[i] = true;
+            next = at.get(chain[i].1.as_str()).copied().filter(|n| *n < i);
+        }
+        let mut kept = keep.into_iter();
+        chain.retain(|_| kept.next() == Some(true));
+    }
+    let mut out: Vec<Value> = vec![];
+    let mut size = 0;
+    let mut more = false;
+    for m in chain.into_iter().rev().filter_map(|l| l.2) {
+        size += s(&m["text"]).len();
+        if size > SHOWN && !out.is_empty() {
+            more = true;
+            break;
+        }
+        out.push(m);
+    }
+    out.reverse();
+    (out, more)
 }
 pub fn transcript(provider: &str, session: &str, folder: &str) -> String {
     let claude = provider == "Claude Code";

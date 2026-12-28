@@ -1,3 +1,5 @@
+import { Check, Copy, FileInput } from "lucide-react";
+import { IconButton } from "../icon-button";
 import { useEffect, useState } from "react";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import type { LanguageSupport } from "@codemirror/language";
@@ -34,11 +36,11 @@ export default function CodeBlock({ code, name, onInsert }: { code: string; name
   }
   pieces.push(code.slice(from));
   return <div className="md-code-block overflow-hidden rounded-md border border-border bg-muted">
-    <div className="md-code-toolbar flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-1 text-small text-muted-foreground"><span>{name || "text"}</span><button type="button" className="interactive rounded-sm px-2 py-1 hover:bg-accent hover:text-foreground" onClick={async () => {
+    <div className="md-code-toolbar flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-1 text-small text-muted-foreground"><span className="flex-1">{name || "text"}</span>{/failed/.test(copied) && <span>{copied}</span>}<IconButton label={copied === "Copied" ? "Copied" : "Copy code"} icon={copied === "Copied" ? Check : Copy} onClick={async () => {
       try { await navigator.clipboard.writeText(code); setCopied("Copied"); } catch { setCopied("Copy failed"); }
-    }}>{copied || "Copy code"}</button>{onInsert && <button type="button" className="interactive rounded-sm px-2 py-1 hover:bg-accent hover:text-foreground" onClick={async () => {
+    }} />{onInsert && <IconButton label="Insert into selected editor" icon={copied === "Inserted" ? Check : FileInput} onClick={async () => {
       try { await onInsert(code); setCopied("Inserted"); } catch (error) { setCopied(`Insert failed: ${error}`); }
-    }}>Insert into selected editor</button>}<span className="md-sr-only sr-only" role="status">{copied}</span></div>
+    }} />}<span className="md-sr-only sr-only" role="status">{copied}</span></div>
     <pre className="overflow-auto p-3 text-small"><code className={name ? `language-${name}` : undefined}>{pieces}</code></pre>
   </div>;
 }

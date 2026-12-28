@@ -9,10 +9,11 @@ import { onTerm, shellProfiles, termClose, termOpen, termResize, termWrite } fro
 import { cn } from "../lib/utils";
 import { newSurface } from "../layout";
 import { startDrag } from "./drag";
-import { openMenu, openNextMenu, type MenuItem } from "./context-menu";
+import { openMenu, openMenuAt, openNextMenu, type MenuItem } from "./context-menu";
 import { loadTasks } from "./tasks";
 import { useVmuxSettings } from "../settings/store";
 import { jumpTo } from "./file-state";
+import { commandForChat, Commands, describeResult, windowsFolder } from "./terminal-commands";
 import { terminalLinks, terminalMatches, terminalText, type TerminalMatch } from "./terminal-tools";
 
 // Random start: every window shares one list of shells in the Rust side, so IDs must not repeat.
@@ -72,6 +73,7 @@ interface Live {
   term: Terminal; fit: FitAddon; el: HTMLDivElement; timer?: ReturnType<typeof setTimeout>;
   alert?: (alert: TerminalAlert) => void; exited?: boolean; onExit?: () => void; copyOnSelect: boolean; dispose: () => void;
   find?: () => void;
+  commands: Commands; notifyAfter: number; run: (text: string) => void;
 }
 const live = new Map<string, Live>();
 // Mode or theme change (including OS dark mode): every live terminal takes the new colors, keeping its output.
@@ -81,6 +83,8 @@ if (typeof document !== "undefined") {
     live.forEach((s) => { s.term.options.theme = theme; });
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-mode", "data-theme"] });
 }
+/** Files dragged from the tree (file-tree.tsx). */
+const TREE_PATHS = "application/x-vmux-paths";
 const newKey = () => `t${Date.now().toString(36)}-${nextId++}`;
 
 function startShell(key: string, host: HTMLElement, cwd: string, values: Record<string, unknown>, startup?: string, program?: string): Live {
@@ -92,6 +96,7 @@ function startShell(key: string, host: HTMLElement, cwd: string, values: Record<
     ...termOptions(values),
     windowsPty: { backend: "conpty" },
     theme: termTheme(), allowTransparency: true,
+    allowProposedApi: true, // Decorations, for the marks beside commands.
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
@@ -103,6 +108,16 @@ function startShell(key: string, host: HTMLElement, cwd: string, values: Record<
     term.loadAddon(gl);
   } catch { /* no WebGL */ }
   fit.fit();
+  const commands = new Commands(term, cwd, {
+    ready: () => { if (first) { const text = first; first = undefined; termWrite(pty, `${text}\r`); } },
+    mark: (command, x, y) => openMenuAt(x, y, commandMenu(shell, command)),
+    finished: (command) => {
+      const least = Number(shell.notifyAfter) * 1000;
+      if (least && command.ended! - command.started! >= least) shell.alert?.({ title: command.text.split("\n")[0].slice(0, 80) || "Terminal", body: describeResult(command) });
+    },
+  });
+  // Typed once the shell shows its first prompt; a shell without marks gets it after a moment.
+  let first = startup;
   const started = Date.now();
   const stop = onTerm(pty, (text) => term.write(text), (code) => {
     // Like VS Code, the tab closes with its shell. A shell that fails at once stays, so its message can be read.
@@ -110,12 +125,13 @@ function startShell(key: string, host: HTMLElement, cwd: string, values: Record<
     shell.exited = true;
     shell.onExit?.();
   });
-  termOpen(pty, cwd, term.cols, term.rows, program || String(values["terminal.shell"] ?? "")).then(() => {
-    term.focus();
-    if (startup) termWrite(pty, `${startup}\r`);
+  const marks = values["terminal.shellIntegration"] !== false;
+  termOpen(pty, cwd, term.cols, term.rows, program || String(values["terminal.shell"] ?? ""), marks).then(() => {
+    setTimeout(() => { if (first) { termWrite(pty, `${first}\r`); first = undefined; } }, marks ? 5000 : 0);
   }).catch((e) => term.write(`Could not start terminal: ${e}\r\n`));
   const shell: Live = {
-    term, fit, el, copyOnSelect: false,
+    term, fit, el, copyOnSelect: false, commands, notifyAfter: 0,
+    run: (text) => { term.focus(); term.scrollToBottom(); term.paste(text); termWrite(pty, "\r").catch(() => {}); },
     dispose: () => { live.delete(key); stop(); links.dispose(); term.dispose(); el.remove(); termClose(pty); },
   };
   const openLink = (link: { url?: string; path?: string; line?: number; column?: number }) => {
@@ -126,12 +142,13 @@ function startShell(key: string, host: HTMLElement, cwd: string, values: Record<
     }
   };
   term.options.linkHandler = { activate: (_e, text) => { if (/^https?:\/\//i.test(text)) openLink({ url: text }); } };
-  const links = term.registerLinkProvider({ provideLinks: (row, done) => done(terminalLinks(terminalText(term, row - 1), cwd).map((link) => ({
+  const links = term.registerLinkProvider({ provideLinks: (row, done) => done(terminalLinks(terminalText(term, row - 1), commands.folderAt(row - 1)).map((link) => ({
     text: link.text,
     range: { start: { x: link.start.x + 1, y: link.start.y + 1 }, end: { x: link.end.x + link.end.width, y: link.end.y + 1 } },
     activate: () => openLink(link),
   }))) });
   for (const code of [9, 99, 777]) term.parser.registerOscHandler(code, (data) => {
+    if (code === 9 && data.startsWith("9;")) { commands.folder = windowsFolder(data.slice(2)) ?? commands.folder; return true; }
     const alert = parseOsc(code, data);
     if (alert) shell.alert?.(alert);
     return true;
@@ -152,6 +169,8 @@ function startShell(key: string, host: HTMLElement, cwd: string, values: Record<
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== "keydown") return true;
     const k = e.key.toLowerCase();
+    // A running program gets these keys; at the prompt they move between commands.
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && (k === "arrowup" || k === "arrowdown") && !commands.running && commands.jump(k === "arrowup" ? -1 : 1)) { e.preventDefault(); return false; }
     if (e.ctrlKey && !e.altKey && !e.shiftKey && k === "f") { e.preventDefault(); shell.find?.(); return false; }
     if (e.ctrlKey && !e.altKey && k === "c" && (e.shiftKey || term.hasSelection())) {
       if (term.hasSelection()) { navigator.clipboard.writeText(term.getSelection()).catch(() => {}); term.clearSelection(); }
@@ -173,11 +192,33 @@ function startShell(key: string, host: HTMLElement, cwd: string, values: Record<
     else paste();
   });
   term.onBell(() => shell.alert?.({ title: "Terminal", body: "Bell" }));
-  term.onData((data) => { termWrite(pty, data).catch(() => {}); });
+  term.onData((data) => { commands.point(); termWrite(pty, data).catch(() => {}); });
   term.onResize(({ cols, rows }) => { termResize(pty, cols, rows).catch(() => {}); });
   live.set(key, shell);
   return shell;
 }
+
+const toChat = (text: string) => window.dispatchEvent(new CustomEvent("wmux:add-to-chat", { detail: { text } }));
+const copy = (text: string) => { navigator.clipboard.writeText(text).catch(() => {}); };
+/** What can be done with a finished command; the last one when none is given. */
+function commandMenu(shell: Live | undefined, command = shell?.commands.last): MenuItem[] {
+  const last = command === shell?.commands.last ? "Last " : "", none = !command;
+  return [
+    { label: `Add ${last}Output to Chat`, disabled: none, run: () => toChat(commandForChat(command!, shell!.commands.outputOf(command!))) },
+    { label: `Copy ${last}Output`, disabled: none, run: () => copy(shell!.commands.outputOf(command!)) },
+    { label: `Copy ${last}Command`, disabled: none, run: () => copy(command!.text) },
+    { label: `Run ${last}Command Again`, disabled: none || !!shell?.commands.running, run: () => shell!.run(command!.text) },
+  ];
+}
+/** The terminal used last, for commands from the palette. */
+let used = "";
+if (typeof window !== "undefined") window.addEventListener("wmux:terminal-command", (e) => {
+  const shell = live.get(used) ?? [...live.values()].at(-1), name = (e as CustomEvent<string>).detail;
+  if (!shell) return;
+  if (name === "selection") { if (shell.term.hasSelection()) toChat(selectionForChat(shell)); }
+  else commandMenu(shell).filter((item) => typeof item === "object" && !item.disabled && item.label === name).forEach((item) => { if (typeof item === "object") item.run?.(); });
+});
+const selectionForChat = (shell: Live) => commandForChat({ text: "(selected text)", folder: shell.commands.folder }, shell.term.getSelection());
 
 /** Ends every shell of this window, before it closes. */
 export const closeShells = () => [...live.values()].forEach((s) => s.dispose());
@@ -229,6 +270,7 @@ export function TerminalView({ id, cwd, active, focused = true, shell: program, 
     shell.find = () => { setFinding(true); requestAnimationFrame(() => { searchInput.current?.focus(); searchInput.current?.select(); }); };
     if (shell.exited) shell.onExit();
     shell.copyOnSelect = !!prefsRef.current.values["terminal.copyOnSelect"];
+    shell.notifyAfter = Number(prefsRef.current.values["terminal.notifyAfter"]) || 0;
     shellRef.current = shell;
     const observer = new ResizeObserver(() => { if (at.offsetWidth) shell.fit.fit(); });
     observer.observe(at);
@@ -245,6 +287,7 @@ export function TerminalView({ id, cwd, active, focused = true, shell: program, 
     if (!shell) return;
     Object.assign(shell.term.options, termOptions(prefs.values));
     shell.copyOnSelect = !!prefs.values["terminal.copyOnSelect"];
+    shell.notifyAfter = Number(prefs.values["terminal.notifyAfter"]) || 0;
     requestAnimationFrame(() => { if (host.current?.offsetWidth) shellRef.current?.fit.fit(); });
   }, [prefs.values]);
   useEffect(() => {
@@ -280,7 +323,17 @@ export function TerminalView({ id, cwd, active, focused = true, shell: program, 
       <button aria-label="Next match" title="Next match (Enter)" disabled={!matches.length} onClick={() => navigate(1)} className={searchTool}><ArrowDown className="size-4" /></button>
       <button aria-label="Close terminal search" title="Close (Escape)" onClick={closeFind} className={searchTool}><X className="size-4" /></button>
     </div>}
-    <div ref={host} onMouseDown={() => shellRef.current?.term.focus()} className="terminal-host min-h-0 flex-1 p-2" />
+    <div ref={host} onMouseDown={() => shellRef.current?.term.focus()} onFocus={() => { used = id; }}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes(TREE_PATHS)) { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "copy"; } }}
+      onDrop={(e) => {
+        const data = e.dataTransfer.getData(TREE_PATHS), shell = shellRef.current;
+        if (!data || !shell) return;
+        e.preventDefault(); e.stopPropagation();
+        // Git Bash reads a bare backslash as an escape, so anything but a plain path is quoted.
+        const bash = /bash/i.test(program || String(prefs.values["terminal.shell"] ?? ""));
+        shell.term.paste((JSON.parse(data) as { paths: string[] }).paths.map((path) => (bash || !/^[\w:\\.-]+$/.test(path) ? `"${path}"` : path)).join(" ") + " ");
+        shell.term.focus();
+      }} className="terminal-host min-h-0 flex-1 p-2" />
   </div>;
 }
 
@@ -313,7 +366,7 @@ export function TerminalPanel({ cwd, onClose, active = true, onAlert, actions, w
     const from = groups.flat().find((t) => t.key === current);
     if (!from) { add(profile); return; }
     // A plain split repeats the shell, not the command it was started with.
-    const entry = { ...(profile ?? { name: from.startup ? undefined : from.name, shell: from.shell }), folder: profile?.folder ?? cwd, key: newKey() };
+    const entry = { ...(profile ?? { name: from.startup ? undefined : from.name, shell: from.shell }), folder: profile?.folder ?? live.get(current)?.commands.folder ?? cwd, key: newKey() };
     setGroups((g) => g.map((list) => (list.some((t) => t.key === current) ? [...list, entry] : list)));
     setCurrent(entry.key);
   };
@@ -386,6 +439,10 @@ export function TerminalPanel({ cwd, onClose, active = true, onAlert, actions, w
     { label: "Move Terminal into Editor Area", run: () => toEditor(key) },
     { label: "New Terminal in Editor Area", run: () => onToEditor() },
     "-",
+    ...commandMenu(live.get(key)),
+    { label: "Add Selection to Chat", disabled: !live.get(key)?.term.hasSelection(), run: () => toChat(selectionForChat(live.get(key)!)) },
+    "-",
+    { label: "Previous Command", hint: "Ctrl+Up", disabled: !live.get(key)?.commands.list.length, run: () => { live.get(key)?.commands.jump(-1); } },
     { label: "Find in Terminal", hint: "Ctrl+F", run: () => live.get(key)?.find?.() },
     { label: "Clear Terminal", run: () => live.get(key)?.term.clear() },
     { label: "Kill Terminal", danger: true, run: () => drop([key]) },

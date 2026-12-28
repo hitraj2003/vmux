@@ -1,17 +1,19 @@
 // Browser tab. The page is a native web view laid over this component, so it is hidden whenever something
 // (a menu, a dialog, a dragged tab) covers part of it.
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Ellipsis, History, Link, RotateCw, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Ellipsis, History, Link, RotateCw, Square, X } from "lucide-react";
+import { IconButton } from "./icon-button";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyEvent, type MouseEvent as ReactMouseEvent, type WheelEvent } from "react";
+import { keep } from "../storage";
 import { browserBounds, browserCdp, browserClose, browserGo, browserOpen, onBrowser, type Bounds } from "../api";
-import { forgetTab, OFFSCREEN, started, stopControl, useControl } from "../browser-agent";
+import { forgetTab, openAgentTab, opening, started, stopControl, useControl } from "../browser-agent";
 import { inTauri } from "../engine";
 import { openMenu } from "./context-menu";
 
 interface Visit { url: string; title: string; at: number }
 const HISTORY = "wmux.browserHistory";
 const loadHistory = (): Visit[] => { try { return JSON.parse(localStorage.getItem(HISTORY) ?? "[]"); } catch { return []; } };
-const remember = (url: string, title = "") => localStorage.setItem(HISTORY, JSON.stringify([{ url, title, at: Date.now() }, ...loadHistory().filter((v) => v.url !== url)].slice(0, 200)));
+const remember = (url: string, title = "") => keep(HISTORY, JSON.stringify([{ url, title, at: Date.now() }, ...loadHistory().filter((v) => v.url !== url)].slice(0, 200)));
 
 /** An address as typed: a URL, a host name, or words to search for. */
 function toUrl(text: string) {
@@ -42,7 +44,7 @@ function measure(el: HTMLElement): Bounds {
   return { x: Math.round(r.left * dpr), y: Math.round(r.top * dpr), width: Math.round(r.width * dpr), height: Math.round(r.height * dpr), visible };
 }
 
-function BravePage({ id, url, visible, onError, onNavigate, takeControl }: {
+function AgentPage({ id, url, visible, onError, onNavigate, takeControl }: {
   id: string;
   url?: string;
   visible: boolean;
@@ -51,6 +53,8 @@ function BravePage({ id, url, visible, onError, onNavigate, takeControl }: {
   takeControl: () => void;
 }) {
   const [frame, setFrame] = useState("");
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const timer = setTimeout(() => setSlow(true), 3000); return () => clearTimeout(timer); }, []);
   const callbacks = useRef({ onError, onNavigate });
   callbacks.current = { onError, onNavigate };
   useEffect(() => {
@@ -62,11 +66,8 @@ function BravePage({ id, url, visible, onError, onNavigate, takeControl }: {
     let lastTitle = "";
     const update = async () => {
       try {
-        if (!started.has(id)) {
-          started.add(id);
-          try { await browserOpen(id, url, OFFSCREEN, true); }
-          catch (error) { started.delete(id); throw error; }
-        }
+        await (opening.get(id) ?? (started.has(id) ? undefined : openAgentTab(id, url)));
+        if (cancelled) return;
         const shot = await browserCdp(id, "Page.captureScreenshot", { format: "jpeg", quality: 60 });
         if (cancelled) return;
         setFrame(`data:image/jpeg;base64,${shot.data}`);
@@ -129,7 +130,8 @@ function BravePage({ id, url, visible, onError, onNavigate, takeControl }: {
   };
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden">
-      {frame && <img src={frame} alt="Brave page" aria-label="Brave page viewport" draggable={false}
+      {!frame && slow && visible && url && <p role="status" className="max-w-sm p-4 text-center text-small text-muted-foreground">Opening the page. The first time, Vmux also downloads the browser for agents (130 MB), which can take a few minutes.</p>}
+      {frame && <img src={frame} alt="Agent page" aria-label="Agent page viewport" draggable={false}
         tabIndex={0} className="block h-auto max-h-full w-auto max-w-full"
         onMouseDown={(event) => mouse("mousePressed", event)} onMouseUp={(event) => mouse("mouseReleased", event)}
         onWheel={wheel} onKeyDown={(event) => key("keyDown", event)} onKeyUp={(event) => key("keyUp", event)} />}
@@ -242,7 +244,7 @@ export function BrowserView({ id, agent, url, visible, onChange }: { id: string;
   const reload = () => {
     if (agent && last.current && error) {
       setError("");
-      void browserOpen(id, last.current, OFFSCREEN, true).catch((e) => setError(String(e)));
+      void openAgentTab(id, last.current).catch((e) => setError(String(e)));
     } else if (started.has(id)) browserGo(id, "reload").catch((e) => setError(String(e)));
     else setError("");
   };
@@ -277,13 +279,13 @@ export function BrowserView({ id, agent, url, visible, onChange }: { id: string;
       </div>}
       {agent && control.by && <div className="flex items-center gap-2 border-b line p-1 text-small">
         <span role="status" className="flex-1">{control.by} is controlling this tab.</span>
-        <button className={tool} onClick={() => stopControl(id)}>Stop</button>
+        <IconButton label="Stop the agent" icon={Square} className="[&_svg]:size-3 [&_svg]:fill-current" onClick={() => stopControl(id)} />
       </div>}
       <div className="h-0.5 shrink-0">{loading && <div className="h-full w-1/3 bg-primary" role="status" aria-label="Loading" />}</div>
       {error && (
         <div role="alert" className="flex items-center gap-2 bg-destructive-bg p-3 text-small">
           <p className="min-w-0 flex-1 text-destructive">{error}</p>
-          {url && <button onClick={reload} className="interactive rounded-md px-2 py-0.5 text-tiny font-medium text-foreground hover:bg-accent">Retry</button>}
+          {url && <IconButton label="Retry" icon={RotateCw} onClick={reload} />}
         </div>
       )}
       {history ? (
@@ -297,7 +299,7 @@ export function BrowserView({ id, agent, url, visible, onChange }: { id: string;
             : <li className="p-2 text-small text-muted-foreground">No pages visited yet.</li>}
         </ul>
       ) : agent ? (
-        <BravePage id={id} url={url} visible={visible && !error} onError={setError}
+        <AgentPage id={id} url={url} visible={visible && !error} onError={setError}
           takeControl={() => { if (control.by) stopControl(id); }}
           onNavigate={(page) => {
             if (page.url !== last.current) {

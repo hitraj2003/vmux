@@ -2,7 +2,8 @@
 // changed words highlighted, unchanged stretches folded. The minimap on the right shows
 // the changes and is the scrollbar; click or drag it. Inline view is one toggle away.
 import { diffLines, diffWordsWithSpace } from "diff";
-import { ArrowDown, ArrowUp, Columns2, File, Rows2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Columns2, File, FilePen, Plus, RotateCw, Rows2, X } from "lucide-react";
+import { IconButton } from "./icon-button";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { gitDiff, gitShow, gitStageHunk, readText, type RevisionDiff } from "../api";
 import { patchHunks } from "./file-git";
@@ -80,6 +81,31 @@ function Cell({ text, parts, side, kind }: { text?: string; parts?: Part[]; side
       {parts ? parts.map((p, i) => <span key={i} className={cn(p.hit && (side === "l" ? "diff-word-del" : "diff-word-add"))}>{p.text}</span>) : text || " "}
     </div>
   );
+}
+
+/** One row of the inline view. A modified line shows as its old line, then its new line. */
+function InlineRow({ row: it }: { row: Row }) {
+  const lines: [string, Kind, number | undefined, number | undefined, Part[] | undefined, "l" | "r"][] =
+    it.kind === "mod" ? [[it.left!, "del", it.ln, undefined, it.leftParts, "l"], [it.right!, "add", undefined, it.rn, it.rightParts, "r"]]
+    : [[(it.kind === "del" ? it.left : it.right) ?? "", it.kind, it.ln, it.rn, undefined, it.kind === "del" ? "l" : "r"]];
+  return <>{lines.map(([text, kind, ln, rn, parts, side], k) => (
+    <div key={k} className={cn("message grid grid-cols-[3rem_3rem_1rem_minmax(0,1fr)]", BG[kind])} style={{ containIntrinsicSize: "auto 20px" }}>
+      <span className="select-none pr-2 text-right text-tiny leading-5 text-muted-foreground tabular-nums">{ln ?? ""}</span>
+      <span className="select-none pr-2 text-right text-tiny leading-5 text-muted-foreground tabular-nums">{rn ?? ""}</span>
+      <span className="select-none text-muted-foreground">{kind === "del" ? "-" : kind === "add" ? "+" : " "}</span>
+      <Cell text={text} parts={parts} side={side} kind={kind} />
+    </div>
+  ))}</>;
+}
+
+/** What changed between two texts, inline, without staging or a file behind it. */
+export function TextDiff({ before, after }: { before: string; after: string }) {
+  const rows = useMemo(() => buildRows(before, after), [before, after]);
+  const [open, setOpen] = useState(new Set<number>());
+  if (rows.every((row) => row.kind === "same")) return <p className="text-small text-muted-foreground">No text changes.</p>;
+  return <div className="font-mono text-small">{fold(rows, open).map((it, i) => (it.kind === "fold"
+    ? <button key={`f${it.id}`} onClick={() => setOpen((s) => new Set(s).add(it.id))} className="interactive block w-full bg-muted py-0.5 text-center font-sans text-tiny text-muted-foreground hover:text-foreground">Show {it.rows.length} unchanged lines</button>
+    : <InlineRow key={i} row={it} />))}</div>;
 }
 
 export function DiffViewer({ folder, path, staged, revision, onClose }: { folder: string; path: string; staged: boolean; revision?: RevisionDiff; onClose: () => void }) {
@@ -187,10 +213,10 @@ export function DiffViewer({ folder, path, staged, revision, onClose }: { folder
         <File className="size-4 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-body font-medium">{name} <span className="text-tiny font-normal text-muted-foreground">{revision ? `(${revision.after.slice(0, 8)})` : staged ? "(staged)" : "(working tree)"}</span></p>
-          <p className="truncate text-tiny text-muted-foreground">{path} · <span className="text-active">+{stats.add}</span> <span className="text-destructive">-{stats.del}</span></p>
+          <p className="truncate text-tiny text-muted-foreground">{path} <span className="text-active">+{stats.add}</span> <span className="text-destructive">-{stats.del}</span></p>
         </div>
-        {!revision && <button className="interactive rounded-md px-2 py-1 text-tiny text-primary" onClick={() => { void openWorking().catch((e) => setError(String(e))); }}>Open working file</button>}
-        {!revision && !staged && <button disabled={staging || updating || activeHunk < 0 || !patch || !!error} onClick={() => void stageHunk()} className="interactive rounded-md px-2 py-1 text-tiny text-primary disabled:text-muted-foreground">{staging ? "Staging..." : "Stage selected hunk"}</button>}
+        {!revision && <IconButton label="Open working file" icon={FilePen} onClick={() => { void openWorking().catch((e) => setError(String(e))); }} />}
+        {!revision && !staged && <IconButton label="Stage selected hunk" icon={Plus} aria-busy={staging} disabled={staging || updating || activeHunk < 0 || !patch || !!error} onClick={() => void stageHunk()} />}
         <button title="Previous change" aria-label="Previous change" onClick={() => step(-1)} className="interactive rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"><ArrowUp className="size-4" /></button>
         <button title="Next change" aria-label="Next change" onClick={() => step(1)} className="interactive rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"><ArrowDown className="size-4" /></button>
         <div className="segmented" role="group" aria-label="Layout">
@@ -204,7 +230,7 @@ export function DiffViewer({ folder, path, staged, revision, onClose }: { folder
       </header>
 
       <p role="status" className="min-h-4 px-4 text-tiny text-muted-foreground">{activeHunk >= 0 ? `Change ${activeHunk + 1} of ${hunks.length}` : ""}{narrow && mode === "split" ? " Inline shown in narrow pane." : ""}</p>
-      {error ? <div role="alert" className="bg-destructive-bg p-4 text-small text-destructive"><p>{error}</p><button className="interactive rounded-md p-1 text-foreground" onClick={() => retry((n) => n + 1)}>Retry</button></div> : !texts ? <p className="p-4 text-small text-muted-foreground">Reading changes…</p> : empty ? <p className="p-4 text-small text-muted-foreground">No text changes.</p> : (
+      {error ? <div role="alert" className="bg-destructive-bg p-4 text-small text-destructive"><p>{error}</p><IconButton label="Retry" icon={RotateCw} onClick={() => retry((n) => n + 1)} /></div> : !texts ? <p className="p-4 text-small text-muted-foreground">Reading changes…</p> : empty ? <p className="p-4 text-small text-muted-foreground">No text changes.</p> : (
         <div className="relative flex min-h-0 flex-1">
           {layout === "split" && (
             <div className="pointer-events-none absolute inset-x-0 top-0 z-10 grid grid-cols-2 border-b line bg-card text-tiny text-muted-foreground" style={{ marginRight: "calc(var(--space-64) + var(--space-24))" }}>
@@ -240,20 +266,9 @@ export function DiffViewer({ folder, path, staged, revision, onClose }: { folder
                   </div>
                 );
               }
-              // Inline: a modified line shows as its old line, then its new line.
-              const lines: [string, Kind, number | undefined, number | undefined, Part[] | undefined, "l" | "r"][] =
-                it.kind === "mod" ? [[it.left!, "del", it.ln, undefined, it.leftParts, "l"], [it.right!, "add", undefined, it.rn, it.rightParts, "r"]]
-                : [[(it.kind === "del" ? it.left : it.right) ?? "", it.kind, it.ln, it.rn, undefined, it.kind === "del" ? "l" : "r"]];
               return (
                 <div key={i} data-item={i} aria-current={hunks[activeHunk] === i ? "location" : undefined} className={cn(hunks[activeHunk] === i && "outline outline-2 outline-ring bg-accent")}>
-                  {lines.map(([text, kind, ln, rn, parts, side], k) => (
-                    <div key={k} className={cn("message grid grid-cols-[3rem_3rem_1rem_minmax(0,1fr)]", BG[kind])} style={{ containIntrinsicSize: "auto 20px" }}>
-                      <span className="select-none pr-2 text-right text-tiny leading-5 text-muted-foreground tabular-nums">{ln ?? ""}</span>
-                      <span className="select-none pr-2 text-right text-tiny leading-5 text-muted-foreground tabular-nums">{rn ?? ""}</span>
-                      <span className="select-none text-muted-foreground">{kind === "del" ? "-" : kind === "add" ? "+" : " "}</span>
-                      <Cell text={text} parts={parts} side={side} kind={kind === "same" ? "same" : kind} />
-                    </div>
-                  ))}
+                  <InlineRow row={it} />
                 </div>
               );
             })}

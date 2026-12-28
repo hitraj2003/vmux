@@ -56,7 +56,7 @@ export function IconButton({ label, className, children, badge, ...props }: Butt
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.6, opacity: 0 }}
             transition={small}
-            className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-xl bg-destructive px-1 text-tiny font-semibold text-primary-foreground"
+            className="absolute top-0 right-0 flex h-4 min-w-4 items-center justify-center rounded-xl bg-destructive px-1 text-tiny font-semibold text-primary-foreground"
           >
             {badge}
           </motion.span>
@@ -173,7 +173,7 @@ function useDialogFocus(open: boolean, onClose: () => void) {
     box.current?.removeAttribute("data-exiting");
     const opener = document.activeElement as HTMLElement | null;
     const topmost = () => { const all = document.querySelectorAll('[aria-modal="true"]:not([data-exiting])'); return all[all.length - 1] === box.current; };
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       const el = box.current;
       if (el && !el.contains(document.activeElement)) (el.querySelector<HTMLElement>(FOCUSABLE) ?? el).focus();
     });
@@ -190,12 +190,12 @@ function useDialogFocus(open: boolean, onClose: () => void) {
       else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
     };
     window.addEventListener("keydown", key, true);
-    return () => { window.removeEventListener("keydown", key, true); if (opener?.isConnected) opener.focus(); };
+    return () => { cancelAnimationFrame(frame); window.removeEventListener("keydown", key, true); if (opener?.isConnected) opener.focus(); };
   }, [open]);
   return box;
 }
 
-export function Dialog({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
+export function Dialog({ open, onClose, title, children, footer, wide }: { wide?: boolean; open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
   const box = useDialogFocus(open, onClose);
   return (
     <AnimatePresence>
@@ -216,7 +216,7 @@ export function Dialog({ open, onClose, title, children, footer }: { open: boole
             initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1, transition: spring }}
             exit={{ opacity: 0, scale: 0.98, transition: exitFast }}
-            className="surface-raised flex max-h-full w-full max-w-xl flex-col rounded-xl bg-popover"
+            className={cn("surface-raised flex max-h-full w-full flex-col rounded-xl bg-popover", wide ? "max-w-5xl" : "max-w-xl")}
           >
             <h2 className="border-b line px-6 py-4 text-heading font-semibold text-heading">{title}</h2>
             <div className="min-h-0 overflow-auto px-6 py-4">{children}</div>

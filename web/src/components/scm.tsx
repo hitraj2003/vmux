@@ -1,9 +1,7 @@
 // Source control like VS Code's: branch picker, sync, stash, commit with amend / push / undo,
 // Staged Changes and Changes groups with stage, unstage and discard, and a History view.
-import {
-  ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Cloud, File, GitBranch, GitCommitHorizontal, Minus, MoreHorizontal, Plus,
-  RefreshCw, Search, Undo2,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Cloud, File, GitBranch, GitCommitHorizontal, Minus, MoreHorizontal, Plus, RefreshCw, RotateCw, Search, Undo2, X } from "lucide-react";
+import { IconButton } from "./icon-button";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -13,6 +11,7 @@ import {
 } from "../api";
 import { commitFiles } from "./file-git";
 import { cn } from "../lib/utils";
+import { askFirst } from "./ask-first";
 import { openMenu, useFileMenu } from "./context-menu";
 import { Floating } from "./floating";
 import { Button, small } from "../ui";
@@ -201,15 +200,15 @@ export function SourceControl({ git, folder, onOpenDiff, onOpenFile, onGenerate 
   const conflicts = changes.filter(isConflict);
   const unstaged = useMemo(() => changes.filter(isUnstaged), [changes]);
   // Only errors take a row: a background read must not move the page.
-  const feedback = git.error ? <div role="status" className="px-4 py-2 text-small"><p className="text-destructive">{git.error}</p>{status && <p className="text-muted-foreground">Showing last successful status.</p>}<Button disabled={git.loading} onClick={git.refresh}>Retry</Button></div> : null;
+  const feedback = git.error ? <div role="status" className="px-4 py-2 text-small"><p className="text-destructive">{git.error}</p>{status && <p className="text-muted-foreground">Showing last successful status.</p>}<IconButton label="Retry" icon={RotateCw} disabled={git.loading} onClick={git.refresh} /></div> : null;
   if (!status && git.error) return feedback;
   if (!status) return <p className="p-4 text-small text-muted-foreground">Reading changes…</p>;
   if (!status.repo) return <>{feedback}<p className="p-4 text-small text-muted-foreground">This folder is not a git repository.</p></>;
 
-  const discard = (list: Change[]) => {
+  const discard = async (list: Change[]) => {
     if (!list.length) return;
     const names = list.length === 1 ? split(list[0].path).name : `${list.length} files`;
-    if (!confirm(`Discard changes in ${names}? This cannot be undone. New files are deleted.`)) return;
+    if (!await askFirst({ title: `Discard changes in ${names}?`, body: "This cannot be undone. New files are deleted.", action: "Discard", danger: true })) return;
     run("discard", () => gitDiscard(folder, list.filter((c) => c.code !== "??").map((c) => c.path), list.filter((c) => c.code === "??").map((c) => c.path)), "Changes discarded.");
   };
   const commit = (opts: { push?: boolean; amend?: boolean; all?: boolean } = {}) => run("commit", async () => {
@@ -247,7 +246,7 @@ export function SourceControl({ git, folder, onOpenDiff, onOpenFile, onGenerate 
           { label: "Commit all", disabled: !!busy || !message.trim() || !changes.length || !!conflicts.length, run: () => commit({ all: true }) },
           { label: "Commit and push", disabled: !!busy || !message.trim() || !staged.length || !!conflicts.length, run: () => commit({ push: true }) },
           { label: "Amend last commit", hint: "keeps message if empty", run: () => commit({ amend: true }) },
-          { label: "Undo last commit", run: () => { if (confirm("Undo the last commit? Its changes stay staged.")) run("undo", () => gitUndoCommit(folder), "Last commit undone. Its changes are staged."); } },
+          { label: "Undo last commit", run: async () => { if (await askFirst({ title: "Undo the last commit?", body: "Its changes stay staged.", action: "Undo commit" })) run("undo", () => gitUndoCommit(folder), "Last commit undone. Its changes are staged."); } },
           "-",
           { label: "Stash all changes", disabled: !changes.length, run: () => run("stash", () => gitStash(folder, "push", message), "Changes stashed.") },
           { label: "Pop latest stash", run: () => run("pop", () => gitStash(folder, "pop"), "Stash applied.") },
@@ -278,7 +277,7 @@ export function SourceControl({ git, folder, onOpenDiff, onOpenFile, onGenerate 
           </Button>
         </div>
         <p role="status" className="text-tiny text-muted-foreground">{busy ? `${busy} in progress...` : note && !note.error ? note.text : ""}</p>
-        {note?.error && <div role="alert" className="flex items-start gap-2 text-tiny text-destructive"><p className="flex-1">{note.text}</p><button aria-label="Dismiss Git error" className="interactive rounded-md p-1" onClick={() => setNote(null)}>Dismiss</button></div>}
+        {note?.error && <div role="alert" className="flex items-start gap-2 text-tiny text-destructive"><p className="flex-1">{note.text}</p><IconButton label="Dismiss Git error" icon={X} onClick={() => setNote(null)} /></div>}
       </div>
 
       {!!conflicts.length && <section className="bg-review-bg p-2 text-small text-review"><p>Conflicts ({conflicts.length})</p><p>Open each file, resolve conflict markers, then stage the resolution.</p><ul>{conflicts.map((c) => <li key={c.path} className="flex items-center gap-2"><button className="interactive min-w-0 flex-1 truncate p-1 text-left text-foreground" onClick={() => onOpenFile(c.path)}>{c.path} ? unresolved ({c.code})</button><GroupButton label={`Stage resolution for ${c.path}`} onClick={() => run("stage", () => gitStage(folder, [c.path], true))}><Plus className="size-3.5" /></GroupButton></li>)}</ul></section>}
@@ -407,14 +406,14 @@ export function History({ folder, refreshKey, onOpenCommitDiff }: { folder: stri
     } catch (e) { if (logGeneration.current === version) setError(String(e)); }
     finally { if (logGeneration.current === version) { loadingPage.current = false; setLoadingMore(false); } }
   };
-  if (error && !commits) return <div role="alert" className="p-4 text-small text-destructive"><p>{error}</p><button className="interactive rounded-md p-1" onClick={() => retry((n) => n + 1)}>Retry</button></div>;
+  if (error && !commits) return <div role="alert" className="p-4 text-small text-destructive"><p>{error}</p><IconButton label="Retry" icon={RotateCw} onClick={() => retry((n) => n + 1)} /></div>;
   if (!commits) return <p className="p-4 text-small text-muted-foreground">Reading history…</p>;
   if (!commits.length) return <p className="p-4 text-small text-muted-foreground">No commits touch this folder yet.</p>;
   return (
     <ul className="py-1">
       {commits.map((c, i) => (
         <li key={c.hash}>
-          <button onClick={() => toggle(c.hash)} title={`${c.short} · ${c.author}`} className="interactive flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-accent">
+          <button onClick={() => toggle(c.hash)} title={`${c.short}, ${c.author}`} className="interactive flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-accent">
             <span className="relative mt-1.5 flex w-3 shrink-0 justify-center">
               <span className={cn("size-2 rounded-full", i === 0 ? "bg-primary" : "bg-muted-foreground")} />
             </span>
@@ -440,7 +439,7 @@ export function History({ folder, refreshKey, onOpenCommitDiff }: { folder: stri
                   </li>
                 );
               })}
-              {files[c.hash]?.error ? <li role="alert" className="text-tiny text-destructive">{files[c.hash].error} <button className="interactive rounded-md p-1" onClick={() => loadFiles(c.hash)}>Retry</button></li> : files[c.hash]?.text === undefined ? <li role="status" className="text-tiny text-muted-foreground">Loading...</li> : !files[c.hash].text?.trim() ? <li className="text-tiny text-muted-foreground">No changed files.</li> : null}
+              {files[c.hash]?.error ? <li role="alert" className="text-tiny text-destructive">{files[c.hash].error} <IconButton label="Retry" icon={RotateCw} onClick={() => loadFiles(c.hash)} /></li> : files[c.hash]?.text === undefined ? <li role="status" className="text-tiny text-muted-foreground">Loading...</li> : !files[c.hash].text?.trim() ? <li className="text-tiny text-muted-foreground">No changed files.</li> : null}
             </ul>
           )}
         </li>

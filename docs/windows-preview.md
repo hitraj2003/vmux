@@ -1,6 +1,6 @@
-# Vmux 0.1.1 Windows preview
+# Vmux 0.1.3 Windows preview
 
-The Windows x64 installer is named `Vmux_0.1.1_x64-setup.exe`. The app appears as **Vmux** in Windows.
+The Windows x64 installer is named `Vmux_0.1.3_x64-setup.exe`. The app appears as **Vmux** in Windows.
 
 1. Run the installer, then open Vmux from the Start menu.
 2. For Claude Code or Codex, install the corresponding CLI and make sure its command is on PATH. In PowerShell, run `claude --version` or `codex --version` to check that Windows can find it. Restart Vmux after changing PATH.
@@ -26,8 +26,8 @@ $env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.vmux\.claude"; claude auth login
 
 When you resume a saved Vmux task from an earlier build, Vmux copies the matching provider transcript into its profile if the old transcript is still available. The task's displayed history stays in Vmux. Configure any provider-specific settings you need in the Vmux profile.
 
-Install Brave to use agent browsing. Agent pages display inside Vmux using an isolated Brave profile. Agents navigate with numbered text controls, search, and paged results. Manual tabs remain embedded.
+The first time an agent opens a page, Vmux downloads Chrome headless shell from Google (about 130 MB). Agent pages display inside Vmux with their own browser profile. Agents navigate with numbered text controls, search, and paged results. Manual tabs remain embedded.
 
 ## Preview limits
 
-Agent browsing uses Brave on Windows. Cross-origin frames and sites that require visual challenges can require manual interaction. NVDA speech was not verified. The installer does not include Git, Brave, or either provider CLI.
+Cross-origin frames and sites that require visual challenges can require manual interaction. NVDA speech was not verified. The installer does not include Git or either provider CLI.

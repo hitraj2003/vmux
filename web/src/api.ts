@@ -50,7 +50,7 @@ export interface ShellProfile { name: string; path: string }
 export const shellProfiles = () => call<ShellProfile[]>("shell_profiles", {}, []);
 /** Creates a file in the folder; an existing one is left alone. */
 export const createFile = (root: string, path: string, text: string) => call<void>("create_file", { root, path, text }, undefined);
-export const termOpen = (id: number, cwd: string, cols: number, rows: number, shellPath?: string) => call<void>("term_open", { id, cwd, cols, rows, shellPath: shellPath || null }, undefined);
+export const termOpen = (id: number, cwd: string, cols: number, rows: number, shellPath?: string, marks = true) => call<void>("term_open", { id, cwd, cols, rows, shellPath: shellPath || null, marks }, undefined);
 export const settingsRead = (folder?: string) => call<string>("settings_read", { folder: folder || null }, "{}");
 export const settingsWrite = (folder: string | undefined, text: string) => call<string>("settings_write", { folder: folder || null, text }, "");
 export const settingsPath = (folder?: string) => call<string>("settings_path", { folder: folder || null }, "");
@@ -89,3 +89,60 @@ export function onBrowser(id: string, fn: (e: BrowserEvent) => void) {
   const a = listen<BrowserEvent>(`browser-${id}`, (e) => fn(e.payload));
   return () => { a.then((u) => u()); };
 }
+
+/** Files in the tree. Every path must be inside `root`; nothing is ever overwritten. */
+export const createEntry = (root: string, parent: string, name: string, dir: boolean) => call<string>("create_entry", { root, parent, name, dir }, "");
+export const moveEntry = (root: string, from: string, to: string, toRoot?: string) => call<string>("move_entry", { root, from, toRoot: toRoot ?? null, to }, "");
+export const copyEntry = (root: string, from: string, into?: string, toRoot?: string) => call<string>("copy_entry", { root, from, toRoot: toRoot ?? null, into: into ?? null }, "");
+export const trashEntries = (root: string, paths: string[]) => call<void>("trash_entries", { root, paths }, undefined);
+
+/** Folders this window wants to hear about; the list replaces the one before. */
+export const watchFolders = (roots: string[]) => call<void>("watch_folders", { roots }, undefined);
+export interface FilesChanged {
+  root: string;
+  /** Full paths. */
+  paths: string[];
+  /** Too many changes to list: read everything again. */
+  many: boolean;
+  /** Something in .git changed, such as the branch or the index. */
+  git: boolean;
+}
+export function onFilesChanged(fn: (change: FilesChanged) => void) {
+  if (!inTauri) return () => {};
+  const a = listen<FilesChanged>("files-changed", (e) => fn(e.payload));
+  return () => { a.then((u) => u()); };
+}
+
+/** Unsaved text of a file, kept outside the project until it is saved. */
+export const backupWrite = (path: string, text: string | null) => call<void>("backup_write", { path, text }, undefined);
+export const backupRead = (path: string) => call<string | null>("backup_read", { path }, null);
+
+export interface SearchQuery { text: string; case: boolean; word: boolean; regex: boolean; include: string; exclude: string; replace: string | null }
+export interface SearchMatch { line: number; column: number; before: string; text: string; after: string; replaced?: string | null }
+export interface SearchResult { files: { path: string; matches: SearchMatch[] }[]; total: number; truncated: boolean }
+/** Rejects with "STALE" when a newer search started, so folders are searched one after another. */
+/** A newer search with the same `purpose` stops an older one. */
+export const searchFiles = (root: string, query: SearchQuery, purpose = "") => call<SearchResult>("search_files", { root, query, purpose }, { files: [], total: 0, truncated: false });
+export interface Replaced { path: string; before: string; after: string; count: number }
+export const replaceFiles = (root: string, query: SearchQuery, paths: string[]) => call<Replaced[]>("replace_files", { root, query, paths }, []);
+/** Writes only when the file still holds `expected`. */
+export const writeTextIf = (root: string, path: string, text: string, expected: string) => call<void>("write_text", { root, path, text, expected }, undefined);
+
+export interface LspServer { language: string; program: string; found: boolean; install: string }
+export const lspServers = () => call<LspServer[]>("lsp_servers", {}, []);
+export const lspStart = (id: number, language: string, root: string) => call<void>("lsp_start", { id, language, root }, undefined);
+export const lspSend = (id: number, message: string) => call<void>("lsp_send", { id, message }, undefined);
+export const lspStop = (id: number) => call<void>("lsp_stop", { id }, undefined);
+export async function onLsp(id: number, message: (text: string) => void, exit: (reason: string) => void) {
+  if (!inTauri) return () => {};
+  const stops = await Promise.all([listen<string>(`lsp-${id}`, (e) => message(e.payload)), listen<string>(`lsp-exit-${id}`, (e) => exit(e.payload))]);
+  return () => stops.forEach((stop) => stop());
+}
+
+/** The file formatted by its own tool (rustfmt, gofmt, ruff…); null when none is installed. */
+export const formatText = (root: string, path: string, text: string) => call<string | null>("format_text", { root, path, text }, null);
+export interface Blame { hash: string; author: string; time: number; subject: string }
+export const gitBlame = (root: string, path: string, line: number, text: string) => call<Blame | null>("git_blame", { root, path, line, text }, null);
+/** Many files at once; paths that are not text files inside the folder are left out. */
+export const readFiles = (root: string, paths: string[], dirs: string[] = []) =>
+  call<{ files: { path: string; real: string; text: string }[]; dirs: [string, string[]][] }>("read_files", { root, paths, dirs }, { files: [], dirs: [] });

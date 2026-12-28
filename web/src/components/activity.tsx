@@ -17,7 +17,7 @@ export function ActivityGroup({ items, live }: { items: string[]; live?: boolean
       >
         <motion.span animate={{ rotate: open ? 90 : 0 }} transition={small} className="flex"><ChevronRight className="size-3" /></motion.span>
         <Wrench className={live ? "size-3 dot-pulse" : "size-3"} />
-        <span className="truncate">{items.length} {items.length === 1 ? "step" : "steps"} · {summary}{Object.keys(counts).length > 3 && ", …"}</span>
+        <span className="truncate">{items.length} {items.length === 1 ? "step" : "steps"}: {summary}{Object.keys(counts).length > 3 && ", …"}</span>
       </button>
       <Collapse open={open}>
         <ol className="ml-5 border-l line pl-3">

@@ -37,7 +37,7 @@ window.testEditor = {
       folds: foldedRanges(view.state).size, saves: saveCount,
       completions: [...document.querySelectorAll('.cm-tooltip-autocomplete li')].map(x => x.textContent),
       minimap: !!document.querySelector('.wmux-code-editor canvas'),
-      search: !!document.querySelector('.cm-search'), inline: !!document.querySelector('[aria-label="Edit with AI"]')};
+      search: !!document.querySelector('.cm-find'), inline: !!document.querySelector('[aria-label="Edit with AI"]')};
   }
 };
 </script></body></html>

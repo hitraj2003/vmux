@@ -1,11 +1,13 @@
 // Settings page, modeled on Zed's Settings Editor: page sidebar, search across every setting,
 // User or This folder scope, one row per setting with Reset, and a link to the raw settings.json.
 import { Copy, FileJson, Plug, Plus, RefreshCw, RotateCcw, Search, SquareTerminal, Trash2 } from "lucide-react";
+import { IconButton } from "../components/icon-button";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { settingsPath } from "../api";
 import { send } from "../engine";
 import { cn } from "../lib/utils";
 import { Button, Collapse, NumberField } from "../ui";
+import { askFirst } from "../components/ask-first";
 import { Dropdown } from "../components/dropdown";
 import { ProviderIcon } from "../components/provider-icon";
 import { Account } from "../components/sign-in";
@@ -142,7 +144,7 @@ export function SettingsPage({ page: initial, agentsInfo, pending, onAgentAction
 function Sections({ defs, scope, showPage }: { defs: SettingDef[]; scope: Scope; showPage?: boolean }) {
   const groups = new Map<string, SettingDef[]>();
   for (const d of defs) {
-    const name = showPage ? `${PAGES.find((p) => p.id === d.page)?.label} · ${d.section}` : d.section;
+    const name = showPage ? `${PAGES.find((p) => p.id === d.page)?.label}: ${d.section}` : d.section;
     groups.set(name, [...(groups.get(name) ?? []), d]);
   }
   return (
@@ -260,7 +262,7 @@ function Keybindings() {
                 setMessage(error || `Saved ${s.action}.`);
                 if (!error) setRecording(null);
               }}>{recording === s.id ? "Press shortcut?" : "Record"}</button>
-            <button className="interactive rounded-md px-2 py-1 hover:bg-accent" aria-label={`Reset ${s.action}`} onClick={() => setMessage(setBinding(s.id) || `Reset ${s.action}.`)}>Reset</button>
+            <IconButton label={`Reset ${s.action}`} icon={RotateCcw} onClick={() => setMessage(setBinding(s.id) || `Reset ${s.action}.`)} />
           </div></td>
         </tr>)}</tbody>
       </table></div>
@@ -284,7 +286,7 @@ function Advanced({ onOpenFile }: { onOpenFile: () => void }) {
       </div>
       <div className="flex items-center gap-4 px-4 py-3">
         <div className="flex-1"><p className="text-body font-medium">Reset all user settings</p><p className="text-small text-muted-foreground">Every setting goes back to its default. Folder settings stay.</p></div>
-        <Button variant="danger" onClick={() => { if (confirm("Reset every user setting to its default?")) Object.keys(store.user).forEach((k) => store.reset(k, "user")); }}>Reset</Button>
+        <Button variant="danger" onClick={async () => { if (await askFirst({ title: "Reset every setting?", body: "All your user settings go back to their defaults.", action: "Reset", danger: true })) Object.keys(store.user).forEach((k) => store.reset(k, "user")); }}>Reset</Button>
       </div>
     </section>
   );
@@ -391,7 +393,7 @@ function InstalledAgent({ agent, busy, act, others, copy, copying }: {
         <ProviderIcon provider={agent.name} className="size-5" />
         <div className="min-w-0 flex-1">
           <p className="text-body font-semibold">{agent.name}</p>
-          <p className="truncate text-tiny text-muted-foreground" title={agent.path}>{agent.version || "Installed"} · {agent.path}</p>
+          <p className="truncate text-tiny text-muted-foreground" title={agent.path}>{agent.version || "Installed"}, {agent.path}</p>
         </div>
       </div>
       <div className="px-4 py-3">
@@ -423,7 +425,7 @@ function InstalledAgent({ agent, busy, act, others, copy, copying }: {
                   );
                 })}
                 <button aria-label={`Remove ${s.name}`} disabled={busy(`rm:${s.name}`)}
-                  onClick={() => { if (confirm(`Remove MCP server "${s.name}" from ${agent.name} (${s.scope} scope)?`)) act({ action: "remove_mcp", key: `rm:${s.name}`, name: s.name, scope: s.scope }); }}
+                  onClick={async () => { if (await askFirst({ title: `Remove ${s.name}?`, body: `The MCP server is removed from ${agent.name} (${s.scope} scope).`, action: "Remove", danger: true })) act({ action: "remove_mcp", key: `rm:${s.name}`, name: s.name, scope: s.scope }); }}
                   className="interactive rounded-sm p-1 text-muted-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 hover:text-destructive focus-visible:opacity-100"><Trash2 className="size-4" /></button>
               </li>
             ))}

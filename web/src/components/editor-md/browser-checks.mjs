@@ -77,6 +77,7 @@ try {
   };
   const expectText = async expected => assert.equal((await snapshot()).text, expected);
   await load();
+  await pause(500); // The Markdown language loads a moment after the editor shows.
   await check('1 bullet continuation + empty exit', async () => {
     await set('- item'); await key('Enter'); await expectText('- item\n- ');
     await key('Enter'); await expectText('- item\n');

@@ -48,7 +48,7 @@ impl Drop for Broker {
         self.stopped.store(true, Ordering::SeqCst);
     }
 }
-fn read_request(stream: &TcpStream, max: usize) -> Result<(String, String, Value), String> {
+pub fn read_request(stream: &TcpStream, max: usize) -> Result<(String, String, Value), String> {
     let mut reader = BufReader::new(stream);
     let mut first = String::new();
     reader.read_line(&mut first).map_err(|e| e.to_string())?;
@@ -77,7 +77,7 @@ fn read_request(stream: &TcpStream, max: usize) -> Result<(String, String, Value
     let value = serde_json::from_slice(&b).map_err(|e| e.to_string())?;
     Ok((first, auth, value))
 }
-fn respond(mut s: TcpStream, status: &str, body: &str) {
+pub fn respond(mut s: TcpStream, status: &str, body: &str) {
     let _=write!(s,"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
 }
 /// The task and turn a broker serves. A live Claude session keeps its brokers across turns and
@@ -282,27 +282,27 @@ pub fn mcp_answer(
         json!({"name":params["name"],"arguments":args})
     } else {
         args
-    }
-    .to_string();
+    };
     let result = (|| {
         let target = endpoint.strip_prefix("http://").ok_or("Invalid endpoint")?;
         let (host, path) = target.split_once('/').unwrap_or((target, ""));
-        let mut stream = TcpStream::connect(host).map_err(|e| e.to_string())?;
-        stream
-            .set_read_timeout(Some(Duration::from_secs(3600)))
-            .map_err(|e| e.to_string())?;
-        write!(stream,"POST /{path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).map_err(|e|e.to_string())?;
-        let mut response = String::new();
-        stream
-            .read_to_string(&mut response)
-            .map_err(|e| e.to_string())?;
-        let (header, body) = response.split_once("\r\n\r\n").ok_or("Invalid response")?;
-        if !header.starts_with("HTTP/1.1 200") {
-            return Err(header.lines().next().unwrap_or("HTTP error").into());
-        }
-        serde_json::from_str(body).map_err(|e| e.to_string())
+        post(host, path, token, &body, Duration::from_secs(3600))
     })();
     Ok(result.unwrap_or_else(|e: String| failure(&e)))
+}
+/// Asks a local listener of the engine.
+pub fn post(host: &str, path: &str, token: &str, body: &Value, time: Duration) -> Result<Value, String> {
+    let body = body.to_string();
+    let mut stream = TcpStream::connect(host).map_err(|e| e.to_string())?;
+    stream.set_read_timeout(Some(time)).map_err(|e| e.to_string())?;
+    write!(stream,"POST /{path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).map_err(|e|e.to_string())?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).map_err(|e| e.to_string())?;
+    let (header, body) = response.split_once("\r\n\r\n").ok_or("Invalid response")?;
+    if !header.starts_with("HTTP/1.1 200") {
+        return Err(header.lines().next().unwrap_or("HTTP error").into());
+    }
+    serde_json::from_str(body).map_err(|e| e.to_string())
 }
 pub fn mcp_main(browser: bool, endpoint: String) {
     let token = std::env::var(if browser {

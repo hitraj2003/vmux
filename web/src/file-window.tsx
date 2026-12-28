@@ -2,6 +2,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { installFileCloseGuard } from "./components/file-close-guard";
 import { jumpTo } from "./components/file-state";
+import { watchRoots } from "./components/file-watch";
 import type { RevisionDiff } from "./api";
 import { ToastProvider } from "./components/toast";
 import { Titlebar } from "./components/titlebar";
@@ -50,11 +51,12 @@ function Body({ target }: { target: FileWindowTarget }) {
   const [name] = useState(() => target.kind === "terminal" ? "Terminal" : target.path.split(/[\\/]/).pop() ?? target.path);
   useEffect(() => {
     installFileCloseGuard();
+    watchRoots([target.folder]);
     document.title = `${name} — Vmux`;
     prefsRef.current.setFolder(target.folder);
     if (target.line) jumpTo(target.path, { line: target.line });
     let off: (() => void) | undefined, gone = false;
-    if (inTauri) import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().onCloseRequested(async (e) => {
+    if (inTauri) import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().onCloseRequested(async () => {
       if (target.kind === "terminal") { (await import("./components/terminal")).closeShells(); return; }
 
     })).then((stop) => { if (gone) stop(); else off = stop; });

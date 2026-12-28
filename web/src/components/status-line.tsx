@@ -1,6 +1,7 @@
 // The lines under the chat input. The user picks the items, how each looks and the line it sits on.
 import { ArrowDown, ArrowUp, Bot, CalendarDays, Clock, Coins, FileCode2, Folder, Gauge, GitBranch, Settings2, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { keep } from "../storage";
 import { folderName } from "./home";
 import { cn } from "../lib/utils";
 import { Checkbox } from "../ui";
@@ -18,7 +19,7 @@ try { limits = JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}; } catch { /*
 const listeners = new Set<() => void>();
 export function setLimits({ provider, five, week }: Limits) {
   limits = { ...limits, [provider]: { provider, five, week } };
-  localStorage.setItem(KEY, JSON.stringify(limits));
+  keep(KEY, JSON.stringify(limits));
   listeners.forEach((l) => l());
 }
 const useLimits = () => useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => limits);
@@ -72,7 +73,7 @@ const tokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ?
 function spentText(task?: Task) {
   const s = task?.spent;
   if (!s) return { text: "", title: "" };
-  const cost = s.cost === undefined ? "" : ` · $${s.cost.toFixed(2)}`;
+  const cost = s.cost === undefined ? "" : `, $${s.cost.toFixed(2)}`;
   const title = [`Spent in this task: ${(s.input + s.cached + s.output).toLocaleString()} tokens`,
     `New input ${s.input.toLocaleString()}, cached input ${s.cached.toLocaleString()}, output ${s.output.toLocaleString()}`,
     ...(s.cost === undefined ? [] : ["Cost is Claude Code's estimate at API prices. A subscription is not billed per token."])].join("\n");

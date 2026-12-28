@@ -143,7 +143,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const flush = () => { [...pending.current.keys()].forEach((key) => { void write(key); }); };
     window.addEventListener("beforeunload", flush);
-    return () => { window.removeEventListener("beforeunload", flush); flush(); };
+    window.addEventListener("vmux-closing", flush);
+    return () => { window.removeEventListener("beforeunload", flush); window.removeEventListener("vmux-closing", flush); flush(); };
   }, [write]);
 
   useEffect(() => {

@@ -170,6 +170,8 @@ pub struct TurnInput<'a> {
     pub task: &'a str,
     pub folder: &'a str,
     pub prompt: &'a str,
+    /// Rules of added folders, sent once with the first message of a thread or when they change.
+    pub rules: &'a str,
     pub model: &'a str,
     pub effort: &'a str,
     pub permission: &'a str,
@@ -193,6 +195,7 @@ pub fn turn(state: &Arc<State>, turn: &Arc<Turn>, t: TurnInput) -> String {
     let mut chat = state
         .take_codex_chat(t.task)
         .filter(|c| c.key == t.key && (t.resume.is_empty() || c.thread == t.resume));
+    let rules = if chat.is_none() { t.rules } else { "" };
     if chat.is_none() {
         let mut params = json!({"cwd":t.folder,"config":t.config});
         if t.model != crate::models::DEFAULT {
@@ -219,7 +222,7 @@ pub fn turn(state: &Arc<State>, turn: &Arc<Turn>, t: TurnInput) -> String {
     if let Ok(mut th) = server.threads.lock() {
         th.insert(chat.thread.clone(), tx);
     }
-    let mut input = vec![json!({"type":"text","text":t.prompt})];
+    let mut input = vec![json!({"type":"text","text":format!("{}{rules}", t.prompt)})];
     input.extend(t.images.iter().map(|p| json!({"type":"localImage","path":p})));
     let (sandbox, approval, reviewer) = policy(t.permission);
     let mut params = json!({"threadId":chat.thread,"input":input,"cwd":t.folder,"sandboxPolicy":sandbox,"approvalPolicy":approval,"approvalsReviewer":reviewer,"summary":"auto"});

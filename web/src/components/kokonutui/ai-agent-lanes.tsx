@@ -487,9 +487,9 @@ const statusLine = (
     return `Done in ${formatTime(total)}`;
   }
   if (running > 0) {
-    return `${running} ${running === 1 ? "agent" : "agents"} working · ${formatTime(now)}`;
+    return `${running} ${running === 1 ? "agent" : "agents"} working, ${formatTime(now)}`;
   }
-  return now === 0 ? "Ready" : `Lead agent · ${formatTime(now)}`;
+  return now === 0 ? "Ready" : `Lead agent, ${formatTime(now)}`;
 };
 
 const playButtonLabel = (done: boolean, playing: boolean) => {
@@ -708,7 +708,6 @@ function Connectors({
     clamp01((now - from) / (to - from));
   const top = yAt(0);
   const fx = xAt(fork);
-  const jx = xAt(join);
 
   return (
     <svg
@@ -865,7 +864,7 @@ function Transcript({
           {lane.summary && now >= laneEnd(lane) && (
             <span className="text-zinc-900 dark:text-zinc-100">
               {" "}
-              · {lane.summary}
+              {lane.summary}
             </span>
           )}
         </p>

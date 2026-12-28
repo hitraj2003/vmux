@@ -25,7 +25,10 @@ export type EngineEvent =
   | { id: string; kind: "done"; error: string; stopped?: boolean }
   | { id: string; kind: "status"; folder: string; status: string }
   | { id: string; kind: "commit_message"; text: string; error?: string }
-  | { id: string; kind: "sessions"; folder: string; sessions: { provider: string; id: string; title: string; updated: number }[] };
+  | { id: string; kind: "restored"; request: string; error?: string }
+  | { id: string; kind: "sessions"; folder: string; sessions: { provider: string; id: string; title: string; updated: number; source?: string }[] }
+  /** Messages of an old chat, for the screen only; `more` when older ones were left out. */
+  | { id: string; kind: "history"; messages: { role: "user" | "assistant"; text: string; at?: string }[]; more: boolean };
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
 

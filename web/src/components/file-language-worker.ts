@@ -1,15 +1,22 @@
-import { languageProject, type LanguageRequest } from "./file-language-project";
+import { languageProject, type LanguageRequest, type LanguageSource } from "./file-language-project";
 
 const libraries = import.meta.glob<string>("../../node_modules/typescript/lib/lib*.d.ts", { query: "?raw", import: "default", eager: true });
 let project: ReturnType<typeof languageProject> | undefined;
-self.onmessage = (event: MessageEvent<{ id: number; root?: string; files?: Record<string, string>; request?: LanguageRequest }>) => {
-  const { id, root, files, request } = event.data;
+interface Message {
+  id: number; request?: LanguageRequest; wanted?: true;
+  open?: { root: string; workspace: string; files: Record<string, string> };
+  add?: { files: LanguageSource[]; dirs: [string, string[]][] };
+  changed?: { files: LanguageSource[]; gone: string[] };
+}
+self.onmessage = ({ data }: MessageEvent<Message>) => {
+  const { id, open, add, changed, wanted, request } = data;
   try {
-    if (root && files) {
+    if (open) {
       project?.dispose();
-      project = languageProject(root, files, Object.fromEntries(Object.entries(libraries).map(([path, text]) => [`/typescript/lib/${path.split("/").pop()}`, text])));
+      project = languageProject(open.root, open.files, Object.fromEntries(Object.entries(libraries).map(([path, text]) => [`/typescript/lib/${path.split("/").pop()}`, text])), open.workspace);
     }
-    const result = request ? project?.request(request) : undefined;
-    self.postMessage({ id, result });
-  } catch (e) { self.postMessage({ id, error: String(e) }); }
+    if (add) project?.add(add.files, add.dirs);
+    if (changed) project?.changed(changed.files, changed.gone);
+    self.postMessage({ id, result: wanted ? { ...project?.wanted(), installed: project?.installed() } : request ? project?.request(request) : undefined });
+  } catch (e) { self.postMessage({ id, error: e instanceof Error ? e.message : String(e) }); }
 };

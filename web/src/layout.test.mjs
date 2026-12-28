@@ -103,5 +103,18 @@ console.log("PASS unreadable storage preserved; failed writes retain original da
   assert.equal(w.area, null);
   w = layout.fixArea(layout.openArea(w, layout.newSurface.side("files"), false));
   assert.ok(Math.abs(w.root.sizes[1] - 0.3) < 1e-9, JSON.stringify(w.root.sizes));
+  // A browser needs more room than a list; each keeps its own width.
+  const area = () => w.root.sizes[1] / (w.root.sizes[0] + w.root.sizes[1]);
+  w = layout.fixArea(layout.openArea(w, layout.newSurface.browser(), false));
+  assert.ok(Math.abs(area() - 0.45) < 1e-9, String(area()));
+  w = layout.fixArea({ ...w, root: layout.setSizes(w.root, w.root.id, [0.4, 0.6]) });
+  w = layout.fixArea(layout.openArea(w, layout.newSurface.side("search"), false));
+  assert.ok(Math.abs(area() - 0.3) < 1e-9, String(area()));
+  w = layout.fixArea(layout.openArea(w, layout.newSurface.browser(), false));
+  assert.ok(Math.abs(area() - 0.6) < 1e-9, String(area()));
+  // A layout saved before widths were recorded keeps the one on screen.
+  const { areaKind, areaShare, listShare, ...old } = w;
+  w = layout.fixArea({ ...old, root: layout.setSizes(w.root, w.root.id, [0.6, 0.4]) });
+  assert.ok(Math.abs(area() - 0.4) < 1e-9, String(area()));
   console.log("PASS work area closed for good opens again at the size the user set");
 }

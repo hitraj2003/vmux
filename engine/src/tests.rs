@@ -30,6 +30,7 @@ fn state() -> (Arc<State>, Receiver<Value>) {
             closing: Mutex::new(Default::default()),
             codex: Mutex::new(None),
             codex_chats: Mutex::new(HashMap::new()),
+            claims: Default::default(),
         }),
         rx,
     )
@@ -65,7 +66,7 @@ fn repo() -> (Temp, PathBuf, review::Baseline) {
     fs::write(root.join("dirty.txt"), b"base\r\nuser work\r\n").unwrap();
     fs::write(root.join("untracked é.txt"), b"mine\n").unwrap();
     fs::write(root.join("secret.env"), b"key\n").unwrap();
-    let base = review::begin(root.to_str().unwrap()).unwrap();
+    let base = review::begin(root.to_str().unwrap());
     (temp, root, base)
 }
 #[test]
@@ -76,6 +77,10 @@ fn provider_errors_explain_install_and_sign_in() {
     assert!(signed_out.contains("codex login"));
     let signed_out = provider::provider_error("Claude Code", "Not logged in. Please run /login.");
     assert!(signed_out.contains("claude auth login"));
+    let expired = provider::provider_error("Claude Code", "Failed to authenticate: OAuth session expired and could not be refreshed");
+    assert!(expired.contains("claude auth login"));
+    let revoked = provider::provider_error("Codex", "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.");
+    assert!(revoked.contains("codex login"));
     let limited = "You've hit your usage limit.";
     assert_eq!(provider::provider_error("Claude Code", limited), limited);
     assert!(provider::provider_error("Codex", "").is_empty());
@@ -264,7 +269,7 @@ fn repository_without_commits() {
     let dir = t.0.to_str().unwrap();
     git_ok(dir, &["init"]);
     fs::write(t.0.join("mine.txt"), "mine").unwrap();
-    let base = review::begin(dir).unwrap();
+    let base = review::begin(dir);
     fs::write(t.0.join("mine.txt"), "agent").unwrap();
     fs::write(t.0.join("new.txt"), "agent").unwrap();
     let store = t.0.join("store");
@@ -475,4 +480,252 @@ fn generated_attachment_changes_are_excluded_from_review() {
     let (_temp, root, base) = repo();
     let attachment = events::save_workspace_attachment("sample.txt", "eA==", root.to_str().unwrap()).unwrap();
     assert!(review::finish_in(&base, &[attachment], &root.join("reviews")).unwrap().is_none());
+}
+
+#[test]
+fn going_back_restores_files_and_keeps_hand_edits() {
+    let temp = Temp::new();
+    let (root, store) = (temp.0.join("plain"), temp.0.join("reviews"));
+    fs::create_dir_all(&root).unwrap();
+    let file = |name: &str| root.join(name);
+    let read = |name: &str| fs::read_to_string(file(name)).ok();
+    for name in ["a.txt", "hand.txt", "between.txt", "gone.txt"] {
+        fs::write(file(name), "0").unwrap();
+    }
+    // Two turns in a folder without Git, each with the copies the hook makes before an edit.
+    let (state, _rx) = state();
+    let turn = |names: &[&str], text: &str| {
+        let mut base = review::begin(root.to_str().unwrap());
+        state.claims.begin("t", "Chat", "");
+        for name in names {
+            state.claims.take("t", file(name).to_str().unwrap()).unwrap();
+            if text.is_empty() { fs::remove_file(file(name)).unwrap() } else { fs::write(file(name), text).unwrap() }
+        }
+        base.copied = state.claims.copies("t");
+        state.claims.end("t");
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        s(&review::finish_in(&base, &names, &store).unwrap().unwrap()["review"]).to_string()
+    };
+    let one = turn(&["a.txt", "new.txt", "hand.txt", "between.txt"], "1");
+    fs::write(file("between.txt"), "mine").unwrap();
+    let two = turn(&["a.txt", "between.txt"], "2");
+    let three = turn(&["gone.txt"], "");
+    fs::write(file("hand.txt"), "mine").unwrap();
+
+    let steps = [json!({"review":one}), json!({"review":two}), json!({"review":three})];
+    let states = |v: &Value| arr(&v["files"]).iter().map(|f| format!("{}={}", s(&f["name"]), s(&f["state"]))).collect::<Vec<_>>().join(" ");
+    let look = review::restore(&steps, true, false, &store).unwrap();
+    assert_eq!(states(&look), "a.txt=ready new.txt=ready hand.txt=changed between.txt=changed gone.txt=ready");
+    assert_eq!(read("a.txt").unwrap(), "2", "a check writes nothing");
+
+    let done = review::restore(&steps, false, false, &store).unwrap();
+    assert_eq!(states(&done), "a.txt=restored new.txt=restored hand.txt=changed between.txt=changed gone.txt=restored");
+    assert_eq!((read("a.txt").unwrap(), read("new.txt"), read("hand.txt").unwrap(), read("gone.txt").unwrap()), ("0".into(), None, "mine".into(), "0".into()));
+
+    // The replaced content comes back, hand edits included.
+    let undo = [json!({"review":done["undo"]})];
+    review::restore(&undo, false, false, &store).unwrap();
+    assert_eq!((read("a.txt").unwrap(), read("new.txt").unwrap(), read("gone.txt")), ("2".into(), "1".into(), None));
+    let all = review::restore(&steps, false, true, &store).unwrap();
+    assert_eq!((read("hand.txt").unwrap(), read("between.txt").unwrap()), ("0".into(), "0".into()));
+    review::restore(&[json!({"review":all["undo"]})], false, false, &store).unwrap();
+    assert_eq!((read("hand.txt").unwrap(), read("between.txt").unwrap()), ("mine".into(), "2".into()));
+
+    let lost = review::restore(&[json!({"review":"0".repeat(32)}), json!({"review":"../x"})], true, false, &store).unwrap();
+    assert_eq!((lost["missing"].as_i64(), arr(&lost["files"]).len()), (Some(2), 0));
+    let skipped = review::restore(&[json!({"review":one,"skip":["new.txt","hand.txt","between.txt"]})], true, false, &store).unwrap();
+    assert_eq!(states(&skipped), "a.txt=changed");
+}
+
+#[test]
+fn chats_in_one_folder_wait_for_each_others_files() {
+    let temp = Temp::new();
+    let path = temp.0.join("Shared.txt");
+    fs::write(&path, "x").unwrap();
+    let (path, other) = (path.to_str().unwrap().to_string(), path.to_str().unwrap().to_uppercase());
+    let (state, rx) = state();
+    let short = Duration::from_millis(300);
+    state.claims.begin("a", "First chat", "");
+    state.claims.begin("b", "Second chat", "");
+    assert_eq!(claims::wait(&state, "a", &path, short), None);
+    assert_eq!(claims::wait(&state, "b", &other, short).as_deref(), Some("First chat"));
+    let told = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_eq!((s(&told["id"]), s(&told["text"])), ("b", "Waiting for SHARED.TXT"));
+    // An agent the first chat started works for it, and gives the file back.
+    state.claims.begin("child", "Agent", "a");
+    assert_eq!(claims::wait(&state, "child", &path, short), None);
+    state.claims.end("child");
+    assert!(claims::wait(&state, "b", &path, short).is_some());
+    // The file is free as soon as the turn ends.
+    let later = state.clone();
+    let end = std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(100)); later.claims.end("a"); });
+    assert_eq!(claims::wait(&state, "b", &path, Duration::from_secs(5)), None);
+    end.join().unwrap();
+    // Unknown chats are never held up.
+    assert_eq!(claims::wait(&state, "nobody", &path, short), None);
+
+    // The real hook program against the real listener.
+    let exe = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug/wmux-engine.exe");
+    if !exe.is_file() { return; }
+    state.claims.begin("c", "Third chat", "");
+    let (address, token) = claims::server(&state).unwrap();
+    let ask = |task: &str, token: &str, path: &str| {
+        let mut child = std::process::Command::new(&exe).args(["claim-hook", "edit"]).env_remove("WMUX_TASK_FILE")
+            .env("WMUX_TASK_ID", task).env("WMUX_CLAIMS", &address).env("WMUX_CLAIMS_TOKEN", token)
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(json!({"tool_input":{"file_path":path}}).to_string().as_bytes()).unwrap();
+        String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+    };
+    let free = temp.0.join("free.txt");
+    assert_eq!(ask("c", &token, free.to_str().unwrap()), "");
+    assert_eq!(ask("c", "wrong", &path), "", "a problem lets the edit through");
+    state.stopping.store(true, Ordering::SeqCst); // ends the wait at once
+    let answer: Value = serde_json::from_str(&ask("c", &token, &path)).unwrap();
+    assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert!(s(&answer["hookSpecificOutput"]["permissionDecisionReason"]).contains("Second chat"));
+}
+
+/// Two chats in one Git folder: each review holds only its own chat's work.
+#[test]
+fn a_review_leaves_out_the_work_of_another_chat() {
+    let (_temp, root, _) = repo();
+    let path = root.join("clean.txt");
+    let file = path.to_str().unwrap().to_string();
+    let (state, rx) = state();
+    let folder = root.to_str().unwrap();
+    // Chat A starts, B edits the file and ends, then A edits it.
+    let base = review::begin(folder);
+    state.claims.begin("a", "A", "");
+    state.claims.begin("b", "B", "");
+    state.claims.take("b", &file).unwrap();
+    fs::write(&path, "from b\r\n").unwrap();
+    state.claims.end("b");
+    state.claims.take("a", &file).unwrap();
+    fs::write(&path, "from b\r\nfrom a\r\n").unwrap();
+    // C waits for the file while A's turn ends: it may not write before A's review has read it.
+    state.claims.begin("c", "C", "");
+    let (waiting, at) = (state.clone(), file.clone());
+    let c = std::thread::spawn(move || {
+        while waiting.claims.take("c", &at).is_err() { std::thread::yield_now(); }
+        fs::write(&at, "from c\r\n").unwrap();
+    });
+    state.task_emit("a", json!({"kind":"files","files":[file]}));
+    state.done("a", "", &Turn::default(), Some(base));
+    c.join().unwrap();
+    let event = rx.try_iter().find(|e| e["kind"] == "review").unwrap();
+    let folder = review::store().join(s(&event["review"]));
+    let side = |side: &str| fs::read_to_string(folder.join(format!("0.{side}"))).unwrap();
+    let (before, after) = (side("before"), side("after"));
+    let _ = fs::remove_dir_all(&folder);
+    assert_eq!((before.as_str(), after.as_str()), ("from b\r\n", "from b\r\nfrom a\r\n"));
+}
+
+/// An agent edits a file its parent edited before and after it: going back reaches the parent's start.
+#[test]
+fn going_back_over_an_agents_edits_and_a_file_that_fails() {
+    let temp = Temp::new();
+    let (root, store) = (temp.0.join("plain"), temp.0.join("reviews"));
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("a.txt");
+    let file = path.to_str().unwrap().to_string();
+    fs::write(&path, "0").unwrap();
+    let (state, _rx) = state();
+    let folder = root.to_str().unwrap();
+    let edit = |task: &str, text: &str| { std::thread::sleep(Duration::from_millis(2)); state.claims.take(task, &file).unwrap(); fs::write(&path, text).unwrap(); };
+    let end = |task: &str, mut base: review::Baseline, name: &str| {
+        base.copied = state.claims.copies(task);
+        let v = review::finish_in(&base, &[name.into()], &store).unwrap().unwrap();
+        state.claims.end(task);
+        json!({"review":v["review"]})
+    };
+    let parent = review::begin(folder);
+    state.claims.begin("p", "Parent", "");
+    edit("p", "1");
+    let child = review::begin(folder);
+    state.claims.begin("c", "Agent", "p");
+    edit("c", "2");
+    let child = end("c", child, "a.txt");
+    edit("p", "3");
+    let parent = end("p", parent, "a.txt");
+    let steps = [child.clone(), parent.clone()];
+    let look = review::restore(&steps, true, false, &store).unwrap();
+    assert_eq!((s(&look["files"][0]["state"]), arr(&look["files"][0]["reviews"]).len()), ("ready", 2));
+    review::restore(&steps, false, false, &store).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "0");
+
+    // Here the parent only edits after its agent: the agent's start is the first one.
+    let late = review::begin(folder);
+    state.claims.begin("p", "Parent", "");
+    let agent = review::begin(folder);
+    state.claims.begin("c", "Agent", "p");
+    edit("c", "4");
+    let agent = end("c", agent, "a.txt");
+    edit("p", "5");
+    let late = end("p", late, "a.txt");
+    // A second file whose folder became a file cannot be written; the rest still goes back and can be undone.
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("b.txt"), "b").unwrap();
+    state.claims.begin("d", "D", "");
+    let d = review::begin(folder);
+    state.claims.take("d", sub.join("b.txt").to_str().unwrap()).unwrap();
+    fs::remove_file(sub.join("b.txt")).unwrap();
+    let d = end("d", d, "sub/b.txt");
+    fs::remove_dir(&sub).unwrap();
+    fs::write(&sub, "now a file").unwrap();
+    let done = review::restore(&[agent, late, d], false, true, &store).unwrap();
+    assert_eq!((s(&done["files"][0]["state"]), s(&done["files"][1]["state"])), ("restored", "failed"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "0");
+    review::restore(&[json!({"review":done["undo"]})], false, false, &store).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "5");
+}
+
+/// A wait that outlives its turn must not take the file for the chat's next turn.
+#[test]
+fn a_stopped_chat_stops_waiting() {
+    let temp = Temp::new();
+    let path = temp.0.join("a.txt").to_str().unwrap().to_string();
+    let (state, rx) = state();
+    state.claims.begin("a", "First", "");
+    state.claims.begin("b", "Second", "");
+    state.claims.take("a", &path).unwrap();
+    let (waiting, at) = (state.clone(), path.clone());
+    let wait = std::thread::spawn(move || claims::wait(&waiting, "b", &at, Duration::from_secs(5)));
+    assert_eq!(s(&rx.recv_timeout(Duration::from_secs(2)).unwrap()["text"]), "Waiting for a.txt");
+    state.claims.end("b");
+    state.claims.begin("b", "Second", "");
+    state.claims.end("a");
+    assert_eq!(wait.join().unwrap().as_deref(), Some("First"));
+    assert!(rx.try_recv().is_err(), "nothing says it is editing");
+    state.claims.begin("c", "Third", "");
+    assert!(state.claims.take("c", &path).is_ok());
+}
+
+/// npm puts a Unix script "tool" beside "tool.cmd"; Windows can only start the second.
+#[cfg(windows)]
+#[test]
+fn programs_installed_with_npm_start() {
+    let temp = Temp::new();
+    let shim = temp.0.join("wmux-shim");
+    fs::write(&shim, "#!/bin/sh\n").unwrap();
+    fs::write(temp.0.join("wmux-shim.cmd"), "@echo ok %~1\r\n").unwrap();
+    let path = shim.to_str().unwrap().to_string();
+    let out = run(&[path, "two words".into()], "", "", 10).unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok two words");
+}
+#[test]
+fn rules_of_added_folders_go_with_a_codex_message() {
+    let t = Temp::new();
+    for (folder, file, text) in [("both", "AGENTS.md", "agents rule"), ("both", "CLAUDE.md", "claude rule"), ("one", "CLAUDE.md", "only rule"), ("none", "README.md", "no rule")] {
+        fs::create_dir_all(t.0.join(folder)).unwrap();
+        fs::write(t.0.join(folder).join(file), text).unwrap();
+    }
+    let dirs = json!(["both", "one", "none"].map(|d| t.0.join(d).to_string_lossy().to_string()));
+    let rules = provider::added_rules("Codex", &dirs);
+    assert!(rules.contains("agents rule") && rules.contains("only rule"), "{rules}");
+    assert!(!rules.contains("claude rule") && !rules.contains("no rule"), "{rules}");
+    assert_eq!(provider::added_rules("Codex", &json!(null)), "");
+    assert_eq!(provider::added_rules("Claude Code", &dirs), "", "Claude Code reads CLAUDE.md itself");
+    fs::remove_file(t.0.join("both/CLAUDE.md")).unwrap();
+    assert!(provider::added_rules("Claude Code", &dirs).contains("agents rule"));
 }

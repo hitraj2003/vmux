@@ -1,6 +1,7 @@
 // Home page (no folder open) and the start view of an open folder, like an editor's welcome page.
 import { ArrowRight, Clock, FolderOpen, FolderPlus, History, Layers, MessageSquare, Pin, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { keep } from "../storage";
 import { cn } from "../lib/utils";
 import { Button, Dialog, StatusDot } from "../ui";
 import { statusLabel, type Task } from "../store";
@@ -10,7 +11,9 @@ import { ProviderIcon } from "./provider-icon";
 
 /** editor: the folder comes from that editor's own recent list, not from Vmux. */
 export interface Recent { path: string; opened: number; editor?: string }
-export interface Session { provider: string; id: string; title: string; updated: number }
+export interface Session { provider: string; id: string; title: string; updated: number;
+  /** Where the chat was made: Vmux, Terminal, VS Code or Claude app. */
+  source?: string }
 
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
@@ -24,11 +27,21 @@ export function ago(ms: number) {
   return days < 30 ? `${days} d ago` : new Date(ms).toLocaleDateString();
 }
 
-function Section({ title, icon, children, empty }: { title: string; icon: ReactNode; children: ReactNode[]; empty: string }) {
+const FEW = 8;
+/** The newest few chats of a folder. "Show all" lists the rest, with a search box. */
+function Section({ title, icon, items, empty }: { title: string; icon: ReactNode; items: { text: string; row: ReactNode }[]; empty: string }) {
+  const [all, setAll] = useState(false);
+  const [query, setQuery] = useState("");
+  const found = all ? items.filter((item) => item.text.toLowerCase().includes(query.trim().toLowerCase())) : items.slice(0, FEW);
   return (
-    <section className="min-w-0">
+    <section className="min-w-0" aria-label={title}>
       <h2 className="mb-2 flex items-center gap-2 px-2 text-small font-medium text-muted-foreground">{icon}{title}</h2>
-      {children.length ? <ul className="flex flex-col gap-1">{children}</ul> : <p className="px-2 text-small text-muted-foreground">{empty}</p>}
+      {all && <input autoFocus aria-label={`Search ${title}`} placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)}
+        className="field mb-2 w-full rounded-md border line bg-background px-3 py-2 text-body" />}
+      {found.length ? <ul className="flex flex-col gap-1">{found.map((item) => item.row)}</ul>
+        : <p className="px-2 text-small text-muted-foreground">{items.length ? "No matches." : empty}</p>}
+      {items.length > FEW && <button aria-expanded={all} onClick={() => { setAll(!all); setQuery(""); }}
+        className="interactive mt-1 ml-auto flex w-fit items-center gap-1 rounded-md px-2 py-1 text-small text-primary hover:bg-accent">{all ? "Show fewer" : `Show all ${items.length}`}</button>}
     </section>
   );
 }
@@ -101,7 +114,7 @@ export function Home({ recent, workspaces, tasks, sessions, loading, onOpen, onW
     document.addEventListener("keydown", trap, true);
     return () => document.removeEventListener("keydown", trap, true);
   }, [all]);
-  const persist = (key: string, list: string[], set: (value: string[]) => void) => { localStorage.setItem(key, JSON.stringify(list)); set(list); };
+  const persist = (key: string, list: string[], set: (value: string[]) => void) => { keep(key, JSON.stringify(list)); set(list); };
   const toggle = (id: string) => persist("wmux.pinned", pinned.includes(id) ? pinned.filter((x) => x !== id) : [...pinned, id], setPinned);
   const forget = (item: HomeItem) => {
     // Keep the original list and pin order so restoring also works after reload.
@@ -114,16 +127,16 @@ export function Home({ recent, workspaces, tasks, sessions, loading, onOpen, onW
   for (const [path, list] of Object.entries(sessions)) for (const session of list) {
     if (tasks.some((t) => [t.session, t.native, t.resume].some((s) => s?.id === session.id && s.provider === session.provider))) continue;
     const id = `session:${session.provider}:${session.id}`;
-    disk.set(id, { id, title: session.title, detail: `${session.provider} · ${path}`, meta: ago(session.updated * 1000),
+    disk.set(id, { id, title: session.title, detail: [session.provider, session.source, path].filter(Boolean).join(", "), meta: ago(session.updated * 1000),
       icon: <ProviderIcon provider={session.provider} />, updated: session.updated * 1000, open: () => onSession(path, session) });
   }
   const chats = [...tasks.filter((t) => !t.parentId).map((t) => ({ id: t.session ? `session:${t.session.provider}:${t.session.id}` : `task:${t.id}`, title: t.title,
-    detail: `${statusLabel(t)} · Vmux · ${t.folder}`, meta: ago(t.updated), icon: <StatusDot outcome={t.outcome} status={t.status} />, updated: t.updated, open: () => onTask(t.id) })),
+    detail: `${statusLabel(t)}, Vmux, ${t.folder}`, meta: ago(t.updated), icon: <StatusDot outcome={t.outcome} status={t.status} />, updated: t.updated, open: () => onTask(t.id) })),
     ...disk.values()].sort((a, b) => b.updated - a.updated);
   const sections = [
     { title: "Recent workspaces", icon: <Layers className="size-4" />, empty: "Workspaces you open appear here.", items: workspaces.map((w): HomeItem => ({
       id: `workspace:${w.id}`, title: w.name || folderName(w.folders[0] ?? "Workspace"),
-      detail: `${w.folders.length} ${w.folders.length === 1 ? "folder" : "folders"} · ${tasks.filter((t) => hasFolder(w, t.folder) && t.status === "running").length} agents running · ${w.folders.join(" · ")}`,
+      detail: `${w.folders.length} ${w.folders.length === 1 ? "folder" : "folders"}, ${tasks.filter((t) => hasFolder(w, t.folder) && t.status === "running").length} agents running, ${w.folders.join(", ")}`,
       icon: <Layers className="size-4" />, open: () => onWorkspace(w),
     })) },
     { title: "Recent chats", icon: <MessageSquare className="size-4" />, empty: loading ? "Looking for sessions…" : "Start a session below to begin a chat.", items: chats },
@@ -156,8 +169,8 @@ export function Home({ recent, workspaces, tasks, sessions, loading, onOpen, onW
             })()}
           </div>
           {section.items.length ? <ul>{rows(section.items.slice(0, 5))}</ul> : <p className="px-2 text-small text-muted-foreground">{section.empty}</p>}
-          <button aria-label={`View all ${section.title.toLowerCase()}`} onClick={(e) => { viewAllButton.current = e.currentTarget; setQuery(""); setAll(section.title); }}
-            className="interactive mt-1 ml-auto flex w-fit items-center gap-1 rounded-md px-2 py-1 text-small text-primary hover:bg-accent">View all<ArrowRight className="size-3.5" /></button>
+          {section.items.length > 5 && <button aria-label={`View all ${section.title.toLowerCase()}`} onClick={(e) => { viewAllButton.current = e.currentTarget; setQuery(""); setAll(section.title); }}
+            className="interactive mt-1 ml-auto flex w-fit items-center gap-1 rounded-md px-2 py-1 text-small text-primary hover:bg-accent">View all<ArrowRight className="size-3.5" /></button>}
         </section>)}
       </div>
     </div>
@@ -178,19 +191,14 @@ export function FolderSessions({ tasks, sessions, loading, onTask, onSession }: 
 }) {
   return (
     <div className="grid gap-6 md:grid-cols-2">
-      <Section title="Vmux tasks" icon={<MessageSquare className="size-4" />} empty="No tasks in this folder yet.">
-        {tasks.slice(0, 8).map((t, i) => (
-          <Row key={t.id} index={i} onClick={() => onTask(t.id)} icon={<StatusDot outcome={t.outcome} status={t.status} />}
-            title={t.title} detail={`${statusLabel(t)} · ${t.model}`} meta={ago(t.updated)} />
-        ))}
-      </Section>
+      <Section title="Vmux tasks" icon={<MessageSquare className="size-4" />} empty="No tasks in this folder yet."
+        items={tasks.map((t) => ({ text: `${t.title} ${t.model}`, row: <Row key={t.id} onClick={() => onTask(t.id)} icon={<StatusDot outcome={t.outcome} status={t.status} />}
+          title={t.title} detail={`${statusLabel(t)}, ${t.model}`} meta={ago(t.updated)} /> }))} />
       <Section title="Claude Code and Codex sessions" icon={<History className="size-4" />}
-        empty={loading ? "Looking for sessions…" : "No provider sessions started in this folder."}>
-        {sessions.slice(0, 8).map((s, i) => (
-          <Row key={s.id} index={i} onClick={() => onSession(s)} icon={<ProviderIcon provider={s.provider} />}
-            title={s.title} detail={s.provider} meta={ago(s.updated * 1000)} />
-        ))}
-      </Section>
+        empty={loading ? "Looking for sessions…" : "No Claude Code or Codex chats in this folder."}
+        items={sessions.map((s) => { const detail = [s.provider, s.source].filter(Boolean).join(", "); return { text: `${s.title} ${detail}`,
+          row: <Row key={`${s.provider}:${s.id}`} onClick={() => onSession(s)} icon={<ProviderIcon provider={s.provider} />}
+            title={s.title} detail={detail} meta={ago(s.updated * 1000)} /> }; })} />
     </div>
   );
 }

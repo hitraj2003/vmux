@@ -36,6 +36,8 @@ export interface PaneHandlers {
 }
 
 const isTab = (_: DragEvent) => !!dragged();
+/** Views of plain elements, whose own drop places must stay reachable. */
+const takesDrops = (kind?: Surface["kind"]) => kind === "side" || kind === "task" || kind === "start";
 
 /** The side of a pane nearest the pointer. Dropping on the content always makes a pane of its own there; only the tab bar joins tabs. */
 function zoneAt(e: DragEvent<HTMLElement>): DropZone {
@@ -205,10 +207,15 @@ function PaneView({ pane, h }: { pane: Pane; h: PaneHandlers }) {
       </div>
       {/* Body: drop a tab on an edge to split, in the middle to join this pane. */}
       <div className="relative flex min-h-0 flex-1 flex-col"
-        onDragOver={(e) => { if (!isTab(e)) return; e.preventDefault(); setTabDrop(null); setZone(zoneAt(e)); }}
+        onDragOver={(e) => {
+          // The file tree and the message box take files themselves.
+          if (e.defaultPrevented) { setZone(null); return; }
+          if (!isTab(e)) return;
+          e.preventDefault(); setTabDrop(null); setZone(zoneAt(e));
+        }}
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as globalThis.Node)) setZone(null); }}
         onDrop={(e) => {
-          if (!isTab(e)) return;
+          if (e.defaultPrevented || !isTab(e)) return;
           e.preventDefault();
           const item = dragged()!;
           const z = zoneAt(e);
@@ -216,7 +223,7 @@ function PaneView({ pane, h }: { pane: Pane; h: PaneHandlers }) {
           h.onDropItem(item, pane.id, z);
         }}>
       {/* Covers editors and terminals during a drag, which would take the drop themselves. */}
-      {dragging && <div className="absolute inset-0 z-[4]" aria-hidden />}
+      {dragging && !takesDrops(pane.surfaces.find((s) => s.id === pane.active)?.kind) && <div className="absolute inset-0 z-[4]" aria-hidden />}
       {zone && <div className={cn("drop-zone", zone)} aria-hidden />}
       {/* Every tab stays mounted, so terminals and streams keep their state; only the active one shows. */}
       {pane.surfaces.map((s) => (

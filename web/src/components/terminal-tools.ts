@@ -4,10 +4,10 @@ interface Cell { x: number; y: number; width: number }
 export interface TerminalText { text: string; cells: Cell[] }
 export interface TerminalMatch { start: Cell; end: Cell }
 
-/** Keep UTF-16 offsets aligned with terminal cells, including wide and combined characters. */
-export function terminalText(term: Pick<Terminal, "buffer" | "cols">, row?: number): TerminalText[] {
+/** One row with the rows it wraps over, a range of rows, or everything. Keep UTF-16 offsets aligned with terminal cells, including wide and combined characters. */
+export function terminalText(term: Pick<Terminal, "buffer" | "cols">, row?: number, range?: [number, number]): TerminalText[] {
   const buffer = term.buffer.active;
-  let first = row ?? 0, last = row ?? buffer.length - 1;
+  let first = range?.[0] ?? row ?? 0, last = range?.[1] ?? row ?? buffer.length - 1;
   if (row !== undefined) {
     while (first > 0 && buffer.getLine(first)?.isWrapped) first--;
     while (last + 1 < buffer.length && buffer.getLine(last + 1)?.isWrapped) last++;

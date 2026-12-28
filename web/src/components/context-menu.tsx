@@ -20,6 +20,9 @@ export function openMenu(e: ReactMouseEvent, items: MenuItem[]) {
   show?.({ ...last, items });
 }
 
+/** A menu at a point of the screen, for menus that do not come from a right click. */
+export const openMenuAt = (x: number, y: number, items: MenuItem[]) => { last = { x, y }; show?.({ x, y, items }); };
+
 /** Menu items every file shares (copy path, reveal, add to chat), provided by the app. */
 export const FileMenuContext = createContext<(path: string, folder: string, isFolder?: boolean) => MenuItem[]>(() => []);
 export const useFileMenu = () => useContext(FileMenuContext);

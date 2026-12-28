@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { keep } from "../storage";
 import { cancelSignIn, checkAuth, openSignInPage, sendSignInCode, signIn, signInProblem, signOut, switchAccount, useAuth } from "../auth";
 import { Button, IconButton } from "../ui";
 import { ProviderIcon } from "./provider-icon";
@@ -76,6 +77,6 @@ export function Account({ provider }: { provider: string }) {
 /** Above the new-session composer. A provider the user does not use can be hidden; Settings > Agents still offers it. */
 export function SignInNotices() {
   const [hidden, setHidden] = useState(readHidden);
-  const hide = (provider: string) => { const next = [...hidden, provider]; localStorage.setItem(HIDDEN, JSON.stringify(next)); setHidden(next); };
+  const hide = (provider: string) => { const next = [...hidden, provider]; keep(HIDDEN, JSON.stringify(next)); setHidden(next); };
   return <>{["Claude Code", "Codex"].filter((p) => !hidden.includes(p)).map((p) => <SignIn key={p} provider={p} onHide={() => hide(p)} />)}</>;
 }

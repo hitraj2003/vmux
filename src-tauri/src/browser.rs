@@ -63,12 +63,12 @@ pub async fn browser_open(app: AppHandle, id: String, url: String, bounds: Bound
     if agent {
         #[cfg(windows)]
         {
-            let profile = wmux_engine::util::wmux_profiles().ok_or("The Vmux data directory is unavailable.")?.join("brave-agents");
-            return tauri::async_runtime::spawn_blocking(move || crate::brave::open(&profile, &id, url.as_str(), CONSOLE))
+            let root = wmux_engine::util::wmux_profiles().ok_or("The Vmux data directory is unavailable.")?;
+            return tauri::async_runtime::spawn_blocking(move || crate::headless::open(&root.join("agent-browser"), &root.join("agent-browser-profile"), &id, url.as_str(), CONSOLE))
                 .await.map_err(|e| e.to_string())?;
         }
         #[cfg(not(windows))]
-        return Err("Vmux Brave integration is available on Windows.".into());
+        return Err("Agent browser tabs are available on Windows.".into());
     }
     if let Ok(known) = view(&app, &id) {
         return known.navigate(url).map_err(|e| e.to_string());
@@ -138,7 +138,7 @@ pub async fn browser_go(app: AppHandle, id: String, action: String, url: String)
         Err(error) => {
             let url = if action == "url" { parse(&url)?.to_string() } else { url };
             return tauri::async_runtime::spawn_blocking(move || {
-                crate::brave::go(&id, &action, &url).ok_or(error)?
+                crate::headless::go(&id, &action, &url).ok_or(error)?
             }).await.map_err(|e| e.to_string())?;
         }
         #[cfg(not(windows))]
@@ -197,7 +197,7 @@ pub async fn browser_close(app: AppHandle, id: String) -> Result<(), String> {
     match view(&app, &id) {
         Ok(view) => view.close().map_err(|e| e.to_string()),
         #[cfg(windows)]
-        Err(_) => tauri::async_runtime::spawn_blocking(move || crate::brave::close(&id).unwrap_or(Ok(())))
+        Err(_) => tauri::async_runtime::spawn_blocking(move || crate::headless::close(&id).unwrap_or(Ok(())))
             .await.map_err(|e| e.to_string())?,
         #[cfg(not(windows))]
         Err(error) => Err(error),
@@ -216,7 +216,7 @@ pub async fn browser_cdp(app: AppHandle, id: String, method: String, params: Str
         Ok(view) => view,
         #[cfg(windows)]
         Err(error) => return tauri::async_runtime::spawn_blocking(move || {
-            crate::brave::cdp(&id, &method, &params).ok_or(error)?
+            crate::headless::cdp(&id, &method, &params).ok_or(error)?
         }).await.map_err(|e| e.to_string())?,
         #[cfg(not(windows))]
         Err(error) => return Err(error),
@@ -249,7 +249,7 @@ pub async fn browser_cdp(app: AppHandle, id: String, method: String, params: Str
 /// Closes every browser tab, after the Vmux page reloaded and lost them.
 pub fn close_all(app: &AppHandle) {
     #[cfg(windows)]
-    crate::brave::close_all();
+    crate::headless::close_all();
     for (label, view) in app.webviews() {
         if label.starts_with(PREFIX) {
             let _ = view.close();

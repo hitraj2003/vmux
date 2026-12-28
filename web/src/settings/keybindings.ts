@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 export interface Binding { id: string; action: string; keys: string[]; where: "Anywhere" | "Workspace" }
 export const BINDINGS: Binding[] = [
-  { id: "palette", action: "Command palette", keys: ["Ctrl+K"], where: "Anywhere" },
+  { id: "palette", action: "Command palette", keys: ["Ctrl+K", "Ctrl+Shift+P", "F1"], where: "Anywhere" },
   { id: "open", action: "Open folder", keys: ["Ctrl+O"], where: "Anywhere" },
   { id: "settings", action: "Open settings", keys: ["Ctrl+,"], where: "Anywhere" },
   { id: "zoom-in", action: "Text bigger", keys: ["Ctrl+=", "Ctrl+Shift+="], where: "Anywhere" },
@@ -22,6 +22,9 @@ export const BINDINGS: Binding[] = [
   { id: "workspace-8", action: "Switch workspace 8", keys: ["Ctrl+8"], where: "Anywhere" },
   { id: "workspace-9", action: "Switch workspace 9", keys: ["Ctrl+9"], where: "Anywhere" },
   { id: "goto", action: "Go to file", keys: ["Ctrl+P", "Ctrl+E"], where: "Workspace" },
+  { id: "goto-symbol", action: "Go to symbol in folder", keys: ["Ctrl+Alt+O"], where: "Workspace" },
+  { id: "nav-back", action: "Go back", keys: ["Alt+ArrowLeft"], where: "Workspace" },
+  { id: "nav-forward", action: "Go forward", keys: ["Alt+ArrowRight"], where: "Workspace" },
   { id: "copy-path", action: "Copy path", keys: ["Shift+Alt+C"], where: "Workspace" },
   { id: "reveal-path", action: "Reveal in File Explorer", keys: ["Shift+Alt+R"], where: "Workspace" },
   { id: "terminal", action: "Toggle terminal panel", keys: ["Ctrl+`", "Ctrl+J"], where: "Workspace" },

@@ -7,9 +7,15 @@ use tauri::{Emitter, Manager, RunEvent};
 
 mod browser;
 #[cfg(windows)]
-mod brave;
+mod headless;
+#[cfg(windows)]
+mod headless_install;
+mod files;
+mod format;
+mod lsp;
 mod memory;
 mod recent;
+mod search;
 #[cfg(windows)]
 mod shortcuts;
 mod terminal;
@@ -59,7 +65,7 @@ fn launch_folder() -> String {
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
         .and_then(|p| std::fs::canonicalize(p).ok())
-        .map(|p| p.display().to_string().trim_start_matches(r"\\?\").to_string())
+        .map(|p| workspace::plain(&p))
         .unwrap_or_default()
 }
 
@@ -80,9 +86,12 @@ fn allow_ctrl_c() {}
 fn commands() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
             engine_send, launch_folder, update_check, update_install, recent::editor_projects, set_window_material,
-            workspace::list_dir, workspace::list_files, workspace::read_text, workspace::read_image, workspace::write_text, workspace::settings_read, workspace::settings_write, workspace::settings_path, workspace::create_folder,
+            workspace::list_dir, workspace::list_files, workspace::read_text, workspace::read_files, workspace::read_image, workspace::write_text, workspace::settings_read, workspace::settings_write, workspace::settings_path, workspace::create_folder,
             workspace::reveal, workspace::open_external, workspace::create_file, terminal::shell_profiles, workspace::git_status, workspace::git_diff, workspace::git_show, workspace::git_branches, workspace::git_switch, workspace::git_sync, workspace::git_discard, workspace::git_stash, workspace::git_log, workspace::git_commit_files, workspace::git_undo_commit, workspace::git_stage,
             workspace::git_commit, workspace::git_staged_diff,
+            files::create_entry, files::move_entry, files::copy_entry, files::trash_entries, files::watch_folders, files::backup_write, files::backup_read,
+            search::search_files, search::replace_files, format::format_text, workspace::git_blame,
+            lsp::lsp_servers, lsp::lsp_start, lsp::lsp_send, lsp::lsp_stop,
             terminal::term_open, terminal::term_write, terminal::term_resize, terminal::term_close,
             browser::browser_open, browser::browser_bounds, browser::browser_go, browser::browser_close, browser::browser_cdp, browser::browser_keys,
     ]
@@ -120,6 +129,8 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .manage(terminal::Terminals::default())
+        .manage(files::Watchers::default())
+        .manage(lsp::Servers::default())
         .manage(Engine { commands: Mutex::new(None) })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -135,6 +146,7 @@ fn main() {
             // A reloaded page has lost its terminals: end their shells instead of leaving them running.
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 terminal::close_window(&webview.state::<terminal::Terminals>(), webview.label());
+                lsp::close(&webview.state::<lsp::Servers>(), Some(webview.label()));
                 if webview.label() == "main" {
                     browser::close_all(webview.app_handle());
                     // A reloaded page starts a fresh engine. Dropping the old sender makes the old engine
@@ -151,6 +163,10 @@ fn main() {
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Resized(_)) {
                 memory::on_resized(window);
+            }
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                lsp::close(&window.state::<lsp::Servers>(), Some(window.label()));
+                files::close_window(&window.state::<files::Watchers>(), window.label());
             }
             // Closing the main window closes the file windows too; one with unsaved edits asks first.
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -175,6 +191,7 @@ fn main() {
         if let RunEvent::Exit = event {
             terminal::close_all(&handle.state::<terminal::Terminals>());
             browser::close_all(handle);
+            lsp::close(&handle.state::<lsp::Servers>(), None);
             let state = handle.state::<Engine>();
             drop(state.commands.lock().map(|mut commands| commands.take()));
         }

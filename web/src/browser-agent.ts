@@ -2,7 +2,7 @@
 // whether the agent may use the tab, runs the action through DevTools commands and sends the result back.
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { browserCdp, browserGo, browserOpen, type Bounds } from "./api";
+import { browserCdp, browserClose, browserGo, browserOpen, type Bounds } from "./api";
 import { inTauri, send } from "./engine";
 import { newSurface, type Surface } from "./layout";
 
@@ -20,8 +20,25 @@ export const agentHost: { current: AgentHost | null } = { current: null };
 
 /** Native browser tabs that exist now, by tab id. */
 export const started = new Set<string>();
-/** Placeholder bounds for Brave tabs. The renderer sizes its own viewport. */
-export const OFFSCREEN: Bounds = { x: -20000, y: 0, width: 1280, height: 800, visible: true };
+/** Placeholder bounds for agent tabs. The renderer sizes its own viewport. */
+const OFFSCREEN: Bounds = { x: -20000, y: 0, width: 1280, height: 800, visible: true };
+/** Agent tabs whose page is being opened. The very first one also downloads the browser, which can take minutes. */
+export const opening = new Map<string, Promise<void>>();
+export function openAgentTab(id: string, url: string) {
+  started.add(id);
+  const open: Promise<void> = browserOpen(id, url, OFFSCREEN, true).then(
+    async () => {
+      if (!opening.has(id)) { started.delete(id); await browserClose(id); } // The tab was closed meanwhile.
+      else if (opening.get(id) === open) opening.delete(id);
+    },
+    (error) => {
+      if (opening.get(id) === open) opening.delete(id);
+      started.delete(id);
+      throw error;
+    });
+  opening.set(id, open);
+  return open;
+}
 
 // ---- what the tabs show
 const driving = new Map<string, string>(); // Tab id to the task controlling it.
@@ -54,6 +71,7 @@ export function stopControl(id: string) {
   changed();
 }
 export function forgetTab(id: string) {
+  opening.delete(id);
   release(id);
   nextControl.delete(id);
   lastControls.delete(id);
@@ -241,7 +259,7 @@ async function perform({ id: taskId, tool, args, approved }: Call): Promise<Resu
   const asks = !!task.sandbox || !["God mode", "Auto mode"].includes(task.permission);
   const key = `${taskId}|${tab?.id}`;
   if (asks && !approved && !(tab && granted.has(key))) {
-    return { ask: `Control a Brave tab\n\n${url || tab?.url}\n\nThe agent can open pages, click and type in a separate Brave profile until you stop it.` };
+    return { ask: `Control a browser tab\n\n${url || tab?.url}\n\nThe agent can open pages, click and type in a browser profile of their own until you stop it.` };
   }
   if (!tab) {
     tab = { ...newSurface.browser(), agent: taskId, url } as BrowserTab;
@@ -257,10 +275,11 @@ async function perform({ id: taskId, tool, args, approved }: Call): Promise<Resu
   };
   changed();
   live();
+  if (!url) await opening.get(id)?.catch(() => {});
+  live();
   if (!started.has(id) || url) {
     if (!url && !tab.url) return text("That tab has no page yet. Use browser_open with its tab id.", true);
-    started.add(id);
-    try { await browserOpen(id, url || tab.url!, OFFSCREEN, !!tab.agent); } catch (e) { started.delete(id); release(id); changed(); throw e; }
+    try { await openAgentTab(id, url || tab.url!); } catch (e) { release(id); changed(); throw e; }
   }
   live();
   switch (tool) {

@@ -2,7 +2,7 @@
 import {createServer} from 'vite';
 import assert from 'node:assert/strict';
 
-globalThis.window = {__TAURI_INTERNALS__: {invoke: async command => command === 'list_files'
+globalThis.window = {__TAURI_INTERNALS__: {transformCallback: () => 0, invoke: async command => command === 'list_files'
   ? ['z.txt', 'notes/Alpha.md', 'Beta.markdown', 'code.ts']
   : '# Alpha\n## Details\n```md\n# Not a heading\n```'}};
 const server = await createServer({server: {middlewareMode: true}, appType: 'custom'});

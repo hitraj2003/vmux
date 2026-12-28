@@ -3,10 +3,12 @@
 // Colors use the Vmux theme tokens, and the "/" menu is Vmux's own skill menu.
 import { ArrowUp, FileText, ListPlus, Plus, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { listFiles } from "../api";
 import { inTauri, send } from "../engine";
 import { cn } from "../lib/utils";
-import { Dropdown, type Option } from "./dropdown";
+import { isInside } from "./file-watch";
+import { atQuery, matchFiles, withFolders } from "./file-match";
 import { matchSkills, SkillMenu, slashQuery, useSkills, type Skill } from "./skill-menu";
 
 const EASE_OUT = [0.23, 1, 0.32, 1] as const;
@@ -19,6 +21,9 @@ export function splitAttachments(message: string) {
   if (at < 0) return { text: message, files: [] as string[] };
   return { text: message.slice(0, at), files: message.slice(at + MARK.length).split("\n").map((l) => l.replace(/^- /, "").split(/[\\/]/).pop()!).filter(Boolean) };
 }
+
+/** Full paths of the files sent with a message. */
+export const attachedPaths = (message: string) => { const at = message.lastIndexOf(MARK); return at < 0 ? [] : message.slice(at + MARK.length).split("\n").map((line) => line.replace(/^- /, "")).filter(Boolean); };
 
 const formatSize = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
@@ -72,18 +77,6 @@ function AttachmentChip({ item, onRemove }: { item: Attachment; onRemove: () => 
   );
 }
 
-/** Rising bars, filled up to the current effort. */
-function EffortBars({ count, level }: { count: number; level: number }) {
-  return (
-    <span aria-hidden className="flex h-3 items-end gap-0.5">
-      {Array.from({ length: count }, (_, i) => (
-        <span key={i} className={cn("w-0.5 transition-colors duration-200", i <= level ? "bg-review" : "bg-muted-foreground/40")}
-          style={{ height: `${((i + 1) / count) * 100}%`, transitionDelay: `${(i <= level ? i : count - 1 - i) * 30}ms` }} />
-      ))}
-    </span>
-  );
-}
-
 export const EFFORT: Record<string, [string, string]> = {
   low: ["Low", "Answers right away"], medium: ["Medium", "Thinks briefly first"], high: ["High", "Thinks longer on hard problems"],
   xhigh: ["Extra high", "Thinks much longer, uses more tokens"], max: ["Max", "No limit on thinking"], ultra: ["Ultra", "The most this model offers"],
@@ -104,10 +97,17 @@ export function effortStep(effort: string | undefined, efforts: string[], by: 1 
   return efforts[Math.min(efforts.length - 1, Math.max(0, at + by))];
 }
 
+/** A file or folder named in a message, the way Claude Code and Codex read it. */
+export const mention = (path: string) => { const at = path.replace(/\\/g, "/"); return /\s/.test(at) ? `@"${at}"` : `@${at}`; };
+
 /** Inputs on screen, so "add to chat" actions find the one used last. */
 export const composers = new Set<{ area: () => HTMLTextAreaElement | null; insert: (text: string) => void; used: number }>();
 
-export function PromptInput({ effort, folder, onSubmit, onStop, disabled, running, placeholder, queue, top, children }: {
+export function PromptInput({ draft, onRewind, effort, folder, onSubmit, onStop, disabled, running, placeholder, queue, top, children }: {
+  /** Text to put in the box, once per object. `instead` limits it to a box that still holds that text. */
+  draft?: { text: string; instead?: string };
+  /** Escape twice in an empty box. */
+  onRewind?: () => void;
   /** The task's effort, where the /model list starts. */
   effort?: string;
   folder?: string;
@@ -127,9 +127,16 @@ export function PromptInput({ effort, folder, onSubmit, onStop, disabled, runnin
   const still = useReducedMotion();
   const entry = useRef({
     area: () => area.current, used: 0,
-    insert: (added: string) => { setText((t) => `${t}${t && !/\s$/.test(t) ? " " : ""}${added} `); requestAnimationFrame(() => area.current?.focus()); },
+    insert: (added: string) => { setText((t) => `${t}${t && !/\s$/.test(t) ? " " : ""}${added}${added.endsWith("\n") ? "" : " "}`); requestAnimationFrame(() => area.current?.focus()); },
   });
   useEffect(() => { const c = entry.current; composers.add(c); return () => { composers.delete(c); }; }, []);
+
+  useEffect(() => {
+    if (!draft) return;
+    setText((now) => (draft.instead !== undefined ? (now.trim() === draft.instead.trim() ? draft.text : now) : now.trim() ? `${draft.text}\n\n${now}` : draft.text));
+    requestAnimationFrame(() => { const el = area.current; el?.focus(); el?.setSelectionRange(el.value.length, el.value.length); });
+  }, [draft]);
+  const escaped = useRef(0);
 
   const skills = useSkills();
   const query = slashQuery(text);
@@ -138,10 +145,30 @@ export function PromptInput({ effort, folder, onSubmit, onStop, disabled, runnin
   const [dismissed, setDismissed] = useState(false);
   /** Effort picked with Left and Right in the /model list. */
   const [menuEffort, setMenuEffort] = useState<string | undefined>(undefined);
-  const menu = query !== null && !dismissed ? matchSkills(skills, query) : [];
-  useEffect(() => { setPick(0); if (query === null) setDismissed(false); }, [query]);
+  // "@" lists the files and folders of the task's folder.
+  const [caret, setCaret] = useState(0);
+  const at = folder ? atQuery(text, caret) : null, asking = at !== null;
+  const [paths, setPaths] = useState<string[]>([]);
+  useEffect(() => {
+    if (!asking) return;
+    let live = true;
+    listFiles(folder!).then((list) => { if (live) setPaths(withFolders(list)); }, () => { if (live) setPaths([]); });
+    return () => { live = false; };
+  }, [asking, folder]);
+  const typing = query ?? at?.query ?? null;
+  const found = useMemo(() => (at ? matchFiles(paths, at.query, 30).map((name): Skill => ({ name, kind: "file", description: "", scope: "", providers: [] })) : []), [paths, at?.query, asking]);
+  const menu = dismissed ? [] : query !== null ? matchSkills(skills, query) : found;
+  useEffect(() => { setPick(0); if (typing === null) setDismissed(false); }, [typing]);
   useEffect(() => { if (query === null) setMenuEffort(effort); }, [query, effort]);
   const choose = (skill: Skill) => {
+    if (skill.kind === "file") {
+      if (!at) return;
+      const name = `${mention(skill.name.replace(/[\\/]$/, ""))} `, end = at.from + name.length;
+      setText(text.slice(0, at.from) + name + text.slice(caret).replace(/^ /, ""));
+      setCaret(end);
+      requestAnimationFrame(() => { area.current?.focus(); area.current?.setSelectionRange(end, end); });
+      return;
+    }
     if (skill.submit) { if (!disabled) { const e = skill.efforts?.length ? carryEffort(menuEffort, skill.efforts) : undefined; onSubmit(`/${skill.name}${e ? ` ${e}` : ""}`); setText(""); } return; }
     setText(`/${skill.name} `); requestAnimationFrame(() => area.current?.focus());
   };
@@ -169,16 +196,24 @@ export function PromptInput({ effort, folder, onSubmit, onStop, disabled, runnin
     setText("");
     setFiles([]);
   };
-  const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
+  const PATHS = "application/x-vmux-paths";
+  const hasFiles = (e: React.DragEvent) => !disabled && (e.dataTransfer.types.includes("Files") || e.dataTransfer.types.includes(PATHS));
+  /** Files from the tree go in as "@path", which the agent reads from the folder; files from Windows are attached. */
+  const dropped = (e: React.DragEvent) => {
+    const paths = e.dataTransfer.getData(PATHS);
+    if (!paths) { addFiles(e.dataTransfer.files); return; }
+    const from = JSON.parse(paths) as { root: string; paths: string[] };
+    entry.current.insert(from.paths.map((path) => mention(folder && isInside(path, folder) ? path.slice(folder.length + 1) : path)).join(" "));
+  };
 
   return (
     <div className="surface-raised relative rounded-xl"
-      onDragOver={(e) => { if (hasFiles(e)) { e.preventDefault(); setDropping(true); } }}
+      onDragOver={(e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; setDropping(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false); }}
-      onDrop={(e) => { if (hasFiles(e)) { e.preventDefault(); setDropping(false); addFiles(e.dataTransfer.files); } }}>
+      onDrop={(e) => { if (hasFiles(e)) { e.preventDefault(); setDropping(false); dropped(e); } }}>
       {running && <div className="run-line" aria-hidden />}
       <SkillMenu id={menuId} items={menu} active={pick} onPick={choose} onHover={setPick} effort={menuEffort} />
-      <span role="status" className="sr-only">{query !== null && !dismissed && !menu.length ? "No matching skills or commands." : ""}</span>
+      <span role="status" className="sr-only">{query !== null && !dismissed && !menu.length ? "No matching skills or commands." : at && !dismissed && !menu.length && paths.length ? "No matching files." : ""}</span>
       {queue}
       {top && <div className="flex flex-wrap items-center gap-1.5 px-3 pt-3">{top}</div>}
       <AnimatePresence initial={false}>
@@ -197,12 +232,13 @@ export function PromptInput({ effort, folder, onSubmit, onStop, disabled, runnin
         ref={area} value={text} disabled={disabled} rows={2} placeholder={placeholder} aria-label="Message" aria-expanded={menu.length > 0} aria-controls={menu.length ? menuId : undefined}
         aria-activedescendant={menu[pick] ? `${menuId}-${pick}` : undefined} aria-autocomplete="list"
         onFocus={() => { entry.current.used = Date.now(); }}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); }}
+        onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
         onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } }}
         onKeyDown={(e) => {
           // Enter that confirms an input method candidate must not send.
           if (e.nativeEvent.isComposing) return;
-          if (query !== null && !dismissed && e.key === "Escape") { e.preventDefault(); setDismissed(true); return; }
+          if (typing !== null && !dismissed && e.key === "Escape" && (query !== null || menu.length)) { e.preventDefault(); setDismissed(true); return; }
           if (menu.length) {
             if (e.key === "ArrowDown") { e.preventDefault(); setPick((p) => (p + 1) % menu.length); return; }
             if (e.key === "ArrowUp") { e.preventDefault(); setPick((p) => (p - 1 + menu.length) % menu.length); return; }
@@ -213,6 +249,13 @@ export function PromptInput({ effort, folder, onSubmit, onStop, disabled, runnin
           }
           if (e.key === "ArrowUp" && !text && lastSent.current) { e.preventDefault(); setText(lastSent.current); return; }
           if (e.key === "Escape" && running && onStop) { e.preventDefault(); onStop(); return; }
+          if (e.key === "Escape" && onRewind && !text) {
+            e.preventDefault();
+            const twice = Date.now() - escaped.current < 600;
+            escaped.current = twice ? 0 : Date.now();
+            if (twice) onRewind();
+            return;
+          }
           if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); }
         }}
         className="content-zoom block field-sizing-content max-h-60 min-h-16 w-full resize-none bg-transparent px-4 pt-3 text-body outline-none placeholder:text-muted-foreground"
@@ -231,7 +274,7 @@ export function PromptInput({ effort, folder, onSubmit, onStop, disabled, runnin
         <SendButton responding={!!running && !!onStop} canSend={canSend} onSend={submit} onStop={() => onStop?.()} />
       </div>
       <div aria-hidden className={cn("pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border border-dashed border-primary bg-background/85 text-small text-primary transition-opacity duration-150", dropping ? "opacity-100" : "opacity-0")}>
-        Drop files to attach
+        Drop files to add them
       </div>
     </div>
   );
